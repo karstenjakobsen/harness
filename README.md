@@ -25,6 +25,63 @@ uv run --package harness-operator operator ask "Read goals/POC.md and suggest on
 Run `operator ask` to type a message at the prompt, or pipe a message into the
 same command. Use `make check` to run the Ruff lint and format checks.
 
+## Render a Nomad worker job
+
+`render_nomad_worker_job(attempt, runtime_binding)` is a pure public Python
+function in `harness_api`. It returns a Nomad job envelope; it does not submit
+the job, open a workspace database, inspect an image, read credentials or start
+a worker. Its Jinja template is included in the API wheel, with Jinja declared
+as a runtime dependency. It works without this checkout.
+
+| Input | Fields and meaning |
+| --- | --- |
+| `NomadWorkerAttempt` | `attempt_id` and an optional explicit `worker`, `model`, `effort` selection. An absent selection preserves Codex saved-login behavior without inventing model or effort defaults or emitting launch-selection environment variables. |
+| `NomadWorkerRuntimeBinding` | `job_id`, digest-pinned `image`, numeric `user` as UID:GID, prepared `workspace_volume` and `runtime_volume`, worker-reachable `mcp_url`, provider `auth`, and optional `provider_variable`. All host-dependent values are supplied explicitly. |
+
+The runtime binding supplies job ID/name, image, task user, volume sources,
+MCP endpoint and provider auth. Attempt selection supplies the attempt ID
+and explicit worker/model/effort environment. The adapter derives the
+worker bootstrap and provider template from that selection and delivery binding.
+The packaged Jinja owns the batch task/group layout, resource defaults, disconnect,
+restart and reschedule policies. Host networking, literal shell arguments and
+the writable workspace/read-only runtime mounts are fixed worker configuration.
+
+Both input types and the function are exported from `harness_api`. Provider
+`auth` is `auth-json` or `api-key`. A file delivery uses `/runtime/auth.json` or
+`/runtime/provider-key`; a Codex API key can instead come from the named Nomad
+Variable's `api_key` item, rendered once with mode `0600`. Worker MCP uses its
+separate `/runtime/credential`. References describe already prepared runtime
+resources. The runtime resolves owner credential identity; selecting two owner
+accounts staged at the same file path need not change the job. Changing file
+delivery to a Nomad Variable changes the bootstrap and template; changing the
+variable path changes the template reference.
+
+MCP endpoints require HTTP(S), a host and a valid nonzero port when supplied,
+with no embedded credentials or whitespace. Worker rendering rejects an
+explicitly empty `--mcp-url`; omission retains the development command's loopback default.
+
+The Phase 2 render command calls this function and then adds its own
+`phase2_attempt_id`, `phase2_work_item_id`, `phase2_run_id` metadata and optional
+Kiro `HARNESS_WORKER_BRIEF_ONLY` flag. Its `--task-user UID:GID` option supplies
+an explicit user for repeatable cold comparisons; omission retains the invoking
+host user's UID/GID. The saved digest covers the final decorated job.
+Production inputs and output contain no work-item identity, receipt or probe
+option. The brief and skill hints stay in Harness and are fetched through MCP.
+`NomadBackend.start/inspect/stop` and `ExecutionBackend` are unchanged; connecting
+this rendered output to production submission belongs to a later slice.
+
+[Slice 17 references](dev/phase2/slice17/PROVENANCE.md) were generated from a new
+equipment-inventory assignment before extraction. The development command using
+the built wheel is compared directly with the complete frozen A/B/C jobs, with
+no normalized or masked fields. A separate standalone wheel check blocks reads
+of the checkout and runtime services. This proves preservation of established
+Phase 2 rendering for fresh inputs, not new live worker execution.
+
+The wheel acceptance check uses cached locked dependencies and the declared
+PEP 517 build backend, installed as a locked development dependency by `make setup`.
+It builds offline with that backend and an empty build cache, then installs
+the wheel offline in a separate environment. No manual cache priming is needed.
+
 ## Local Nomad workloads
 
 Use a Linux host with Docker Compose, a running systemd user manager with access

@@ -74,6 +74,11 @@ from .models.work import (
 )
 from .models.work_delegation import WorkDelegationGrant
 from .nomad import NomadBackend, StartOutcomeUnknown, WorkloadConflictError
+from .nomad_worker import (
+    NomadWorkerAttempt,
+    NomadWorkerRuntimeBinding,
+    render_nomad_worker_job,
+)
 from .skill_source import read_skill_catalog
 
 __all__ = [
@@ -114,6 +119,8 @@ __all__ = [
     "GoalValidationError",
     "HarnessTool",
     "NomadBackend",
+    "NomadWorkerAttempt",
+    "NomadWorkerRuntimeBinding",
     "Operator",
     "OperatorAPI",
     "OperatorRun",
@@ -150,4 +157,5 @@ __all__ = [
     "WorkspaceInput",
     "WorkspaceStorageError",
     "read_skill_catalog",
+    "render_nomad_worker_job",
 ]

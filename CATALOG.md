@@ -182,6 +182,16 @@ we render Jinja and submit jobs directly to Nomad. [Phase 2 plan](docs/phase2/ph
 
 ## Development commands
 
+The development `dev/phase2/experiment.py render --receipt PATH --image DIGEST`
+command uses the public `render_nomad_worker_job` function for worker jobs.
+Its optional `--task-user UID:GID` supplies a concrete runtime user; the default
+is the invoking host user's UID/GID. The caller adds experiment metadata and any
+Kiro probe flag before saving the job and digest. Rendering submits nothing.
+For worker rendering, an omitted `--mcp-url` uses the loopback default;
+an explicitly empty value is rejected.
+Worker/model/effort/auth flags, saved-launch fallback and no-flags Codex behavior
+retain their meanings. [Renderer inputs and boundary](README.md#render-a-nomad-worker-job)
+
 | Command | What it does |
 | --- | --- |
 | `make setup` | Installs the workspace packages into `.venv` using `uv`. |

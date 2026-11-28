@@ -23,6 +23,12 @@ from uuid import uuid4
 import httpx
 from jinja2 import Environment, StrictUndefined
 
+from harness_api import (
+    NomadWorkerAttempt,
+    NomadWorkerRuntimeBinding,
+    render_nomad_worker_job,
+)
+
 DIRECTORY = Path(__file__).resolve().parent
 PROVIDER_KEYS = {"codex": "CODEX_API_KEY", "kiro": "KIRO_API_KEY"}
 CODEX_NOMAD_VARIABLE = "harness/dev/providers/codex"
@@ -231,119 +237,70 @@ def render(receipt, receipt_path, args):
     filename = fixture["filename"]
     if not filename or Path(filename).name != filename or filename in (".", ".."):
         raise ValueError("The fixture filename must be a single relative filename.")
-    argv = ["harness-worker"] if worker else fixture["argv"]
-    if not argv or not all(isinstance(value, str) for value in argv):
-        raise ValueError(
-            "The fixture argv must contain an executable and string arguments."
-        )
-    # Nomad's Docker driver decodes HCL templates even inside JSON config.
-    argv = [value.replace("${", "$${").replace("%{", "%%{") for value in argv]
     metadata = {
         "phase2_attempt_id": receipt["attempt_id"],
         "phase2_work_item_id": str(receipt["work_item_id"]),
         "phase2_run_id": receipt["job_id"],
     }
-    volumes = {}
-    mounts = []
-    templates = []
-    config = {
-        "image": image,
-        "entrypoint": argv[:1],
-        "args": argv[1:],
-        "volumes": ["local:/workspace"],
-        "work_dir": "/workspace",
-    }
-    task_environment = {"OUTPUT_FILE": filename}
+    task_user = getattr(args, "task_user", None)
+    if task_user is None:
+        task_user = f"{os.getuid()}:{os.getgid()}"
+    mcp_url = args.mcp_url
+    if mcp_url is None:
+        mcp_url = f"http://127.0.0.1:{args.mcp_port}/mcp"
     if worker:
-        for name in ("scratch", "runtime"):
-            volumes[name] = {
-                "Type": "host",
-                "AttachmentMode": "file-system",
-                "AccessMode": "single-node-reader-only"
-                if name == "runtime"
-                else "single-node-writer",
-                "Source": f"{receipt['job_id']}-{name}",
-                "ReadOnly": name == "runtime",
-            }
-            mounts.append(
-                {
-                    "Volume": name,
-                    "Destination": "/workspace" if name == "scratch" else "/runtime",
-                    "ReadOnly": name == "runtime",
-                }
-            )
-        bootstrap = """set -eu
-export HARNESS_WORKER_TOKEN="$(cat /runtime/credential)"
-"""
-        if launch is None or launch["worker"] == "codex":
-            bootstrap += """export CODEX_HOME=/local/codex-home
-mkdir -p "$CODEX_HOME"
-"""
-        if launch is None or launch["auth"] == "auth-json":
-            bootstrap += """cp /runtime/auth.json "$CODEX_HOME/auth.json"
-chmod 0600 "$CODEX_HOME/auth.json"
-"""
-        elif variable:
-            templates.append(
-                {
-                    "DestPath": "secrets/provider-key",
-                    "EmbeddedTmpl": (
-                        "{{ with nomadVar " + json.dumps(variable) + " }}"
-                        "{{ .api_key }}{{ end }}"
-                    ),
-                    "Perms": "0600",
-                    "Once": True,
-                    "ErrMissingKey": True,
-                }
-            )
-            bootstrap += """CODEX_API_KEY="$(cat "$NOMAD_SECRETS_DIR/provider-key")"
-export CODEX_API_KEY
-"""
-        else:
-            key_name = PROVIDER_KEYS[launch["worker"]]
-            bootstrap += f'export {key_name}="$(cat /runtime/provider-key)"\n'
-        bootstrap += (
-            'exec harness-worker run --attempt-id "$HARNESS_WORKER_ATTEMPT_ID"\n'
+        attempt = NomadWorkerAttempt(
+            attempt_id=receipt["attempt_id"],
+            worker=launch["worker"] if launch else None,
+            model=launch["requested_model"] if launch else None,
+            effort=launch["requested_effort"] if launch else None,
         )
-        config = {
-            "image": image,
-            "entrypoint": ["sh"],
-            "args": ["-c", bootstrap],
-            "network_mode": "host",
-            "work_dir": "/workspace",
-        }
-        task_environment = {
-            "HARNESS_WORKER_ATTEMPT_ID": receipt["attempt_id"],
-            "HARNESS_WORKER_MCP_URL": args.mcp_url
-            or f"http://127.0.0.1:{args.mcp_port}/mcp",
-        }
-        if launch is not None:
-            task_environment.update(
-                HARNESS_WORKER_ENGINE=launch["worker"],
-                HARNESS_WORKER_MODEL=launch["requested_model"],
-                HARNESS_WORKER_EFFORT=launch["requested_effort"],
-                HARNESS_WORKER_AUTH=launch["auth"],
-            )
-            if launch["worker"] == "kiro":
-                task_environment["KIRO_HOME"] = "/local/kiro-home"
-            if launch["brief_only"]:
-                task_environment["HARNESS_WORKER_BRIEF_ONLY"] = "1"
-    environment = Environment(undefined=StrictUndefined)
-    template = environment.from_string((DIRECTORY / "job.json.j2").read_text())
-    job = json.loads(
-        template.render(
+        binding = NomadWorkerRuntimeBinding(
             job_id=receipt["job_id"],
-            metadata=metadata,
             image=image,
-            argv=argv,
-            user=f"{os.getuid()}:{os.getgid()}",
-            task_environment=task_environment,
-            config=config,
-            volumes=volumes,
-            mounts=mounts,
-            templates=templates,
+            user=task_user,
+            workspace_volume=f"{receipt['job_id']}-scratch",
+            runtime_volume=f"{receipt['job_id']}-runtime",
+            mcp_url=mcp_url,
+            auth=launch["auth"] if launch else "auth-json",
+            provider_variable=variable,
         )
-    )
+        job = render_nomad_worker_job(attempt, binding)
+        # These describe this experiment, not the production worker contract.
+        job["Job"]["Meta"] = metadata
+        if launch and launch["brief_only"]:
+            job["Job"]["TaskGroups"][0]["Tasks"][0]["Env"][
+                "HARNESS_WORKER_BRIEF_ONLY"
+            ] = "1"
+    else:
+        # Scripted development smoke jobs are separate from worker rendering.
+        argv = fixture["argv"]
+        if not argv or not all(isinstance(value, str) for value in argv):
+            raise ValueError(
+                "The fixture argv must contain an executable and string arguments."
+            )
+        # Nomad's Docker driver decodes HCL templates even inside JSON config.
+        argv = [value.replace("${", "$${").replace("%{", "%%{") for value in argv]
+        environment = Environment(undefined=StrictUndefined)
+        template = environment.from_string((DIRECTORY / "job.json.j2").read_text())
+        job = json.loads(
+            template.render(
+                job_id=receipt["job_id"],
+                metadata=metadata,
+                user=task_user,
+                task_environment={"OUTPUT_FILE": filename},
+                config={
+                    "image": image,
+                    "entrypoint": argv[:1],
+                    "args": argv[1:],
+                    "volumes": ["local:/workspace"],
+                    "work_dir": "/workspace",
+                },
+                volumes={},
+                mounts=[],
+                templates=[],
+            )
+        )
     job_path = receipt_path.parent / "job.json"
     save_json(job_path, job)
     inspection = owner_cli(receipt, "work", "show", receipt["attempt_id"])
@@ -356,7 +313,7 @@ export CODEX_API_KEY
         scratch="workload/local",
         metadata=metadata,
         mcp_port=args.mcp_port,
-        mcp_url=args.mcp_url or f"http://127.0.0.1:{args.mcp_port}/mcp",
+        mcp_url=mcp_url,
     )
     if launch is None:
         receipt.pop("launch", None)
@@ -1188,6 +1145,9 @@ def main():
     render_parser = commands.add_parser("render")
     render_parser.add_argument("--receipt", type=Path, required=True)
     render_parser.add_argument("--image")
+    render_parser.add_argument(
+        "--task-user", help="Explicit task UID:GID; defaults to the invoking host user."
+    )
     render_parser.add_argument("--worker", choices=PROVIDER_KEYS)
     render_parser.add_argument("--model")
     render_parser.add_argument("--effort")

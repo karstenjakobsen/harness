@@ -1,0 +1,137 @@
+{
+  "A": {
+    "attempt": {
+      "attempt_id": "slice17-0b59f1371c594865b94affc6ba367f91-a",
+      "worker": "codex",
+      "model": "gpt-5.6-luna",
+      "effort": "low"
+    },
+    "runtime": {
+      "job_id": "phase2-6cc0e81de18b4651837e58defe74d6dc",
+      "image": "harness/codex-worker@sha256:9191919191919191919191919191919191919191919191919191919191919191",
+      "user": "1000:1000",
+      "workspace_volume": "phase2-6cc0e81de18b4651837e58defe74d6dc-scratch",
+      "runtime_volume": "phase2-6cc0e81de18b4651837e58defe74d6dc-runtime",
+      "mcp_url": "http://127.0.0.1:18717/mcp",
+      "auth": "api-key",
+      "provider_variable": null
+    },
+    "caller": {
+      "work_item_id": 1,
+      "launch": {
+        "worker": "codex",
+        "requested_model": "gpt-5.6-luna",
+        "requested_effort": "low",
+        "auth": "api-key",
+        "brief_only": false
+      }
+    }
+  },
+  "B": {
+    "attempt": {
+      "attempt_id": "slice17-0b59f1371c594865b94affc6ba367f91-b",
+      "worker": "kiro",
+      "model": "claude-sonnet-4.6",
+      "effort": "low"
+    },
+    "runtime": {
+      "job_id": "phase2-e7ddda8a5e8b487783cf4331aada6fb8",
+      "image": "harness/kiro-worker@sha256:4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e",
+      "user": "1000:1000",
+      "workspace_volume": "phase2-e7ddda8a5e8b487783cf4331aada6fb8-scratch",
+      "runtime_volume": "phase2-e7ddda8a5e8b487783cf4331aada6fb8-runtime",
+      "mcp_url": "http://127.0.0.1:18717/mcp",
+      "auth": "api-key",
+      "provider_variable": null
+    },
+    "caller": {
+      "work_item_id": 1,
+      "launch": {
+        "worker": "kiro",
+        "requested_model": "claude-sonnet-4.6",
+        "requested_effort": "low",
+        "auth": "api-key",
+        "brief_only": false
+      }
+    }
+  },
+  "C": {
+    "attempt": {
+      "attempt_id": "slice17-0b59f1371c594865b94affc6ba367f91-c",
+      "worker": "codex",
+      "model": "gpt-5.6-luna",
+      "effort": "low"
+    },
+    "runtime": {
+      "job_id": "phase2-ddb71f6c65c44d3ab078e265f802121c",
+      "image": "harness/codex-worker@sha256:9191919191919191919191919191919191919191919191919191919191919191",
+      "user": "1000:1000",
+      "workspace_volume": "phase2-ddb71f6c65c44d3ab078e265f802121c-scratch",
+      "runtime_volume": "phase2-ddb71f6c65c44d3ab078e265f802121c-runtime",
+      "mcp_url": "http://127.0.0.1:18717/mcp",
+      "auth": "api-key",
+      "provider_variable": "harness/dev/providers/codex"
+    },
+    "caller": {
+      "work_item_id": 1,
+      "launch": {
+        "worker": "codex",
+        "requested_model": "gpt-5.6-luna",
+        "requested_effort": "low",
+        "auth": "api-key",
+        "brief_only": false,
+        "nomad_variable": "harness/dev/providers/codex"
+      }
+    }
+  },
+  "default": {
+    "attempt": {
+      "attempt_id": "slice17-0b59f1371c594865b94affc6ba367f91-default",
+      "worker": null,
+      "model": null,
+      "effort": null
+    },
+    "runtime": {
+      "job_id": "phase2-0b26f908fa4b4072a27e7480ae938f82",
+      "image": "harness/codex-worker@sha256:9191919191919191919191919191919191919191919191919191919191919191",
+      "user": "1000:1000",
+      "workspace_volume": "phase2-0b26f908fa4b4072a27e7480ae938f82-scratch",
+      "runtime_volume": "phase2-0b26f908fa4b4072a27e7480ae938f82-runtime",
+      "mcp_url": "http://127.0.0.1:18717/mcp",
+      "auth": "auth-json",
+      "provider_variable": null
+    },
+    "caller": {
+      "work_item_id": 1,
+      "launch": null
+    }
+  },
+  "saved-login": {
+    "attempt": {
+      "attempt_id": "slice17-0b59f1371c594865b94affc6ba367f91-saved-login",
+      "worker": "codex",
+      "model": "gpt-5.6-luna",
+      "effort": "low"
+    },
+    "runtime": {
+      "job_id": "phase2-893189d8e6354fd3bc92bb4994295051",
+      "image": "harness/codex-worker@sha256:9191919191919191919191919191919191919191919191919191919191919191",
+      "user": "1000:1000",
+      "workspace_volume": "phase2-893189d8e6354fd3bc92bb4994295051-scratch",
+      "runtime_volume": "phase2-893189d8e6354fd3bc92bb4994295051-runtime",
+      "mcp_url": "http://127.0.0.1:18717/mcp",
+      "auth": "auth-json",
+      "provider_variable": null
+    },
+    "caller": {
+      "work_item_id": 1,
+      "launch": {
+        "worker": "codex",
+        "requested_model": "gpt-5.6-luna",
+        "requested_effort": "low",
+        "auth": "auth-json",
+        "brief_only": false
+      }
+    }
+  }
+}

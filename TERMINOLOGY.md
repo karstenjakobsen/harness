@@ -92,6 +92,22 @@ Historical progress applies the selected revision’s criteria to the evidence a
 
 ## Worker handoffs
 
+`NomadWorkerAttempt` is rendering input, not a new database attempt record. It
+holds an attempt ID and optional explicit worker/model/effort selection.
+`NomadWorkerRuntimeBinding` holds the prepared image, job identity, task user,
+volume references, MCP endpoint and provider delivery configuration.
+`render_nomad_worker_job` renders these into a fresh job envelope using its
+packaged Jinja template. It reads no database or secrets and grants no resource
+access. Provider credential identity is resolved by the trusted runtime before
+rendering; delivery references can vary independently of worker selection.
+
+The Phase 2 development caller owns its three `phase2_*` metadata fields and
+Kiro probe flag and adds them after production rendering. These are absent from
+the renderer's inputs and output. The no-flags Codex path emits no engine,
+model, effort or auth environment variables; explicit saved-login selection
+emits those fields. Neither path invents model or effort defaults. Job rendering,
+submission and scheduler observations are separate facts. [Nomad renderer](README.md#render-a-nomad-worker-job)
+
 | Term | Meaning in Harness |
 | --- | --- |
 | Work item | An immutable assignment with a generated integer ID: one goal ID and revision, registered operator, brief, explicit skill revision pins and workspace input. A changed brief creates a new work item. |
