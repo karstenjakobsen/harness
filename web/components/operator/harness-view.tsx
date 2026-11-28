@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { Network, Plug, Unplug } from 'lucide-react'
 import { useOperator } from './store'
 import { AppHeader } from './app-header'
@@ -17,11 +18,11 @@ export function HarnessView() {
   const first = events[0]
   const last = events[events.length - 1]
 
-  const title = live ? 'Connected to the harness' : connection === 'offline' ? 'Disconnected' : 'Connecting'
+  const title = live ? 'Demo feed connected' : connection === 'offline' ? 'Disconnected' : 'Connecting'
   const detail = live
     ? connectedSince
-      ? `Receiving updates since ${clock(connectedSince)}.`
-      : 'Receiving updates.'
+      ? `Receiving simulated harness events since ${clock(connectedSince)}. Nothing here contacts a real host.`
+      : 'Receiving simulated harness events. Nothing here contacts a real host.'
     : connection === 'offline'
       ? `This console stopped receiving updates at #${last?.seq ?? 0}. Runs on the harness may still be active.`
       : `Opening a connection to ${HARNESS.endpoint}.`
@@ -49,6 +50,17 @@ export function HarnessView() {
     { k: 'Size', v: HOST.size },
     { k: 'OS', v: HOST.os },
   ]
+  const fc = state.featured
+  const example: Row[] = fc
+    ? [
+        { k: 'Attempt', v: fc.attempt.id, mono: true },
+        { k: 'Worker', v: `${fc.attempt.agent} · ${fc.attempt.image}`, mono: true },
+        { k: 'Scheduler', v: `${fc.attempt.scheduler} · ${fc.attempt.allocation}`, mono: true },
+        { k: 'Exit code', v: String(fc.attempt.exitCode), mono: true },
+        { k: 'Audited MCP calls', v: String(fc.attempt.calls.length) },
+        { k: 'Goal review', v: `${fc.review.run} started ${fc.review.workersStarted} workers` },
+      ]
+    : []
   const activity: Row[] = [
     { k: 'Workers running', v: String(activeRuns(state)) },
     { k: 'Tasks', v: String(state.taskOrder.length) },
@@ -124,6 +136,18 @@ export function HarnessView() {
             <Info title="Workers" rows={workers} />
             <Info title="Host" rows={host} />
             <Info title="Activity" rows={activity} />
+            {fc ? (
+              <div className="flex flex-col gap-2 md:col-span-2">
+                <Info title="Example attempt" rows={example} />
+                <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
+                  A worker is one container per attempt, placed by the scheduler. A goal review only reads evidence, so it can
+                  run without launching a container.{' '}
+                  <Link href={`/work/${fc.work.id}`} className="underline underline-offset-2">
+                    Open the attempt
+                  </Link>
+                </p>
+              </div>
+            ) : null}
           </div>
         ) : (
           <div className="h-48 animate-pulse rounded-xl bg-card" aria-busy="true" />

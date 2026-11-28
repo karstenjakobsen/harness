@@ -1,4 +1,4 @@
-import { draft, type EventDraft, type GoalTerm, type GoalTermChange } from './types'
+import { draft, type EventDraft, type FeaturedCase, type GoalTerm, type GoalTermChange } from './types'
 
 const M = 60_000
 const H = 60 * M
@@ -1174,4 +1174,210 @@ export function liveScript(): [number, EventDraft][] {
     ],
     [26_000, draft('task.completed', { task: PRUNE_TASK }, { summary: 'Reclaimed 38.2 GB on /var.' })],
   ]
+}
+
+/**
+ * The featured case: one standing goal followed from the owner's request to the
+ * evidence that it holds. Static, fixed-time records. Nothing here runs the script,
+ * contacts a cluster or asks for credentials; the preview is shown as text only.
+ */
+export const MODE_GOAL = 'g-mode-0600'
+export const MODE_SUBGOAL = 'sg-mode-script'
+export const MODE_WORK = 'w-mode-script'
+export const MODE_ATTEMPT = 'att_9f3e21'
+export const MODE_ARTIFACT = 'art_5b07c4'
+export const MODE_SERVICE = 'svc_mode_keeper'
+export const MODE_OBSERVATION = 'obs_2c81d6'
+export const MODE_REVIEW = 'rev_7d02aa'
+
+const MODE_TARGET = '/srv/demo/designated.conf'
+const MODE_SIBLING = '/srv/demo/sibling.conf'
+const day = '2026-11-27T'
+const t = (hms: string) => `${day}${hms}Z`
+
+/** Exact bytes of the delivered file. The digest below is SHA-256 over this string. */
+export const MAINTAIN_MODE_SH = [
+  '#!/bin/sh',
+  '# maintain-mode.sh: keep one file at mode 0600.',
+  '# Changes only the mode bits. File contents and sibling files are left alone.',
+  'set -eu',
+  'target="$1"',
+  'want=600',
+  'while :; do',
+  '  have=$(stat -c %a "$target")',
+  '  if [ "$have" != "$want" ]; then',
+  '    chmod "$want" "$target"',
+  '  fi',
+  '  sleep 1',
+  'done',
+].join('\n') + '\n'
+
+export const FEATURED_CASE: FeaturedCase = {
+  actors: {
+    owner: { kind: 'owner', id: 'owner:kj', label: 'You' },
+    operator: { kind: 'operator', id: 'op-kj-vps', label: 'Operator op-kj-vps' },
+    worker: { kind: 'worker', id: MODE_ATTEMPT, label: `Codex worker (${MODE_ATTEMPT})` },
+    observer: { kind: 'observer', id: 'obs-fixture', label: 'Fixture observer obs-fixture' },
+    harness: { kind: 'harness', id: 'operator-harness', label: 'Harness' },
+  },
+  goal: {
+    id: MODE_GOAL,
+    text: 'Keep the designated file at mode 0600.',
+    asked: `Keep ${MODE_TARGET} at mode 0600.`,
+    check: `stat -c '%a' ${MODE_TARGET}`,
+    lifecycle: 'active',
+    horizon: 'standing',
+    revision: 1,
+    createdAt: t('13:41:00'),
+    revisedAt: t('13:41:30'),
+    terms: [
+      { id: 'file', label: 'File', value: MODE_TARGET, origin: 'owner', status: 'agreed' },
+      { id: 'mode', label: 'Mode', value: '0600', origin: 'owner', status: 'agreed' },
+      { id: 'owner', label: 'Owner', value: 'The file must be owned by root', origin: 'operator', status: 'proposed' },
+      { id: 'on-drift', label: 'On drift', value: 'Page you if the mode stays wrong for more than a minute', origin: 'operator', status: 'proposed' },
+    ],
+    subgoal: MODE_SUBGOAL,
+  },
+  subgoal: {
+    id: MODE_SUBGOAL,
+    parent: MODE_GOAL,
+    parentRevision: 1,
+    text: 'Produce a script that maintains the requested mode.',
+    revision: 1,
+    status: 'delivered',
+    createdAt: t('13:42:10'),
+    work: MODE_WORK,
+  },
+  work: {
+    id: MODE_WORK,
+    title: 'Write maintain-mode.sh',
+    subgoal: MODE_SUBGOAL,
+    subgoalRevision: 1,
+    delegatedBy: { operator: 'op-kj-vps', run: 'orun_51c2e8', at: t('13:42:10') },
+    brief: {
+      summary: `Write a POSIX shell script that keeps ${MODE_TARGET} at mode 0600 while it runs.`,
+      requirements: [
+        'Set the mode of the target file to 0600 whenever it differs',
+        'Preserve the file contents: never rewrite, truncate or replace the file',
+        `Preserve sibling permissions: leave every other file in /srv/demo untouched, including ${MODE_SIBLING}`,
+        'Take the target path as the first argument',
+      ],
+      deliverable: 'One file, maintain-mode.sh, submitted with harness.submit_artifact before exit',
+    },
+    attempts: [MODE_ATTEMPT],
+    artifact: MODE_ARTIFACT,
+  },
+  attempt: {
+    id: MODE_ATTEMPT,
+    work: MODE_WORK,
+    agent: 'Codex',
+    image: 'ghcr.io/kj-dev/codex-worker:2026.11.2',
+    scheduler: 'Nomad',
+    allocation: 'operator-run/3c1b7e0a',
+    scheduledAt: t('13:43:02'),
+    startedAt: t('13:43:05'),
+    endedAt: t('13:46:44'),
+    exitCode: 0,
+    skills: [
+      { skill: 'write-shell-script', action: 'listed', at: t('13:43:09') },
+      { skill: 'summarize-failed-services', action: 'listed', at: t('13:43:09') },
+      { skill: 'write-shell-script', action: 'opened', at: t('13:43:12') },
+    ],
+    calls: [
+      {
+        at: t('13:43:07'),
+        channel: 'mcp',
+        tool: 'harness.read_brief',
+        input: `{"work":"${MODE_WORK}"}`,
+        output: `{"work":"${MODE_WORK}","subgoal":"${MODE_SUBGOAL}","revision":1,"requirements":4}`,
+      },
+      {
+        at: t('13:43:09'),
+        channel: 'mcp',
+        tool: 'skills.list',
+        input: '{}',
+        output: '["write-shell-script","summarize-failed-services"]',
+      },
+      {
+        at: t('13:43:12'),
+        channel: 'mcp',
+        tool: 'skills.open',
+        input: '{"skill":"write-shell-script"}',
+        output: '{"skill":"write-shell-script","revision":"e19a03b","steps":5}',
+      },
+      {
+        at: t('13:46:40'),
+        channel: 'mcp',
+        tool: 'harness.submit_artifact',
+        input: `{"work":"${MODE_WORK}","filename":"maintain-mode.sh","bytes":290}`,
+        output: `{"artifact":"${MODE_ARTIFACT}","sha256":"9a5e0e50e9c1f5c7427c4441a20ca7812e1261c37282fbf3d387e0db9f519cff"}`,
+      },
+    ],
+    log: [
+      '$ sh -n maintain-mode.sh',
+      '$ cp -p /srv/demo/designated.conf /tmp/t/designated.conf && chmod 644 /tmp/t/designated.conf',
+      '$ timeout 3 sh maintain-mode.sh /tmp/t/designated.conf; stat -c %a /tmp/t/designated.conf',
+      '600',
+      '$ cmp /srv/demo/designated.conf /tmp/t/designated.conf && echo contents-unchanged',
+      'contents-unchanged',
+      'exit 0',
+    ].join('\n'),
+  },
+  artifact: {
+    id: MODE_ARTIFACT,
+    filename: 'maintain-mode.sh',
+    mediaType: 'text/x-shellscript',
+    preview: MAINTAIN_MODE_SH,
+    sha256: '9a5e0e50e9c1f5c7427c4441a20ca7812e1261c37282fbf3d387e0db9f519cff',
+    bytes: 290,
+    attempt: MODE_ATTEMPT,
+    goal: MODE_GOAL,
+    goalRevision: 1,
+    savedAt: t('13:46:40'),
+    store: `/var/lib/operator/evidence/artifacts/${MODE_ARTIFACT}`,
+  },
+  service: {
+    id: MODE_SERVICE,
+    name: 'mode-keeper',
+    artifact: MODE_ARTIFACT,
+    command: `sh maintain-mode.sh ${MODE_TARGET}`,
+    scheduler: 'Nomad',
+    job: 'mode-keeper',
+    startedBy: 'Harness',
+    startedAt: t('13:47:30'),
+    status: 'running',
+  },
+  observation: {
+    id: MODE_OBSERVATION,
+    goal: MODE_GOAL,
+    goalRevision: 1,
+    source: { kind: 'observer', id: 'obs-fixture', label: 'Fixture observer obs-fixture' },
+    service: MODE_SERVICE,
+    artifact: MODE_ARTIFACT,
+    target: MODE_TARGET,
+    changedAt: t('14:03:10'),
+    changedTo: '0644',
+    at: t('14:03:12'),
+    measured: '0600',
+    sibling: { path: MODE_SIBLING, mode: '0644' },
+    status: 'holding',
+    command: `chmod 644 ${MODE_TARGET}; sleep 2; stat -c '%a %n' ${MODE_TARGET} ${MODE_SIBLING}`,
+    output: `600 ${MODE_TARGET}\n644 ${MODE_SIBLING}`,
+  },
+  review: {
+    id: MODE_REVIEW,
+    run: 'orun_7d02aa',
+    operator: 'op-kj-vps',
+    goal: MODE_GOAL,
+    goalRevision: 1,
+    at: t('14:05:20'),
+    cites: [MODE_OBSERVATION],
+    report: 'The file was back at 0600 within two seconds.',
+    decision: {
+      status: 'active',
+      rationale:
+        'A standing goal stays active while it holds. This review assessed revision 1, found it holding, and recorded no status change.',
+    },
+    workersStarted: 0,
+  },
 }

@@ -6,15 +6,17 @@ import { ChevronRight, MessageSquareReply } from 'lucide-react'
 import { useOperator } from './store'
 import { AppHeader } from './app-header'
 import { Evidence } from './home-view'
-import { goalText, goalTone, goalWord } from './goal-status'
-import { openQuestion, type Goal, type GoalQuestion } from '@/lib/operator/project'
-import type { GoalTerm } from '@/lib/operator/types'
-import { clock, dayClock } from '@/lib/operator/format'
+import { EvidenceTrail } from './evidence-trail'
+import { goalClock, goalHeadline, goalText, goalTone, goalWord } from './goal-status'
+import { caseActivity, featuredRecord, openQuestion, type Goal, type GoalQuestion } from '@/lib/operator/project'
+import type { FeaturedCase, GoalTerm } from '@/lib/operator/types'
+import { clock, dayClock, utcClock, utcDay } from '@/lib/operator/format'
 import { cn } from '@/lib/utils'
 
 export function GoalView({ id }: { id: string }) {
   const { state, loaded } = useOperator()
   const goal = state.goals[id]
+  const record = featuredRecord(state, id)
 
   return (
     <div className="flex flex-1 flex-col">
@@ -22,8 +24,10 @@ export function GoalView({ id }: { id: string }) {
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-7 px-4 pb-10 pt-5">
         {!loaded ? (
           <div className="h-60 animate-pulse rounded-xl bg-card" aria-busy="true" />
+        ) : record?.kind === 'subgoal' ? (
+          <SubgoalDetail c={record.c} />
         ) : goal ? (
-          <GoalDetail goal={goal} taskTitle={goal.task ? state.tasks[goal.task]?.title : undefined} />
+          <GoalDetail goal={goal} taskTitle={goal.task ? state.tasks[goal.task]?.title : undefined} featured={goal.featured ? state.featured : undefined} />
         ) : (
           <p className="text-sm text-muted-foreground">
             This goal is not in the harness log.{' '}
@@ -37,7 +41,41 @@ export function GoalView({ id }: { id: string }) {
   )
 }
 
-function GoalDetail({ goal, taskTitle }: { goal: Goal; taskTitle?: string }) {
+function GoalHeader({ goal }: { goal: Goal }) {
+  const at = goal.checkedAt ? goalClock(goal, goal.checkedAt) : undefined
+  const reading = goal.featured && goal.observed ? goal.observed.replace(/^Mode /, '') : goalWord[goal.status]
+  return (
+    <header className="flex flex-col gap-3">
+      <p className="font-mono text-xs text-muted-foreground">
+        Standing goal · since {goal.featured ? utcDay(goal.createdAt) : dayClock(goal.createdAt)}
+      </p>
+      <h1 className="text-pretty text-2xl font-semibold leading-tight tracking-tight">{goal.text}</h1>
+      <p className="text-sm font-medium">{goalHeadline(goal)}</p>
+      <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        {goal.dropped ? (
+          <span>Dropped {dayClock(goal.dropped.at)}. No more checks run.</span>
+        ) : at ? (
+          <>
+            <span className={cn('size-2.5 rounded-full', goalTone[goal.status])} aria-hidden="true" />
+            <span>
+              Last observed at {at} · {reading}
+            </span>
+            <span className={cn('rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium', goalText[goal.status])}>
+              {goalWord[goal.status]}
+            </span>
+          </>
+        ) : (
+          <span>Not observed yet.</span>
+        )}
+      </p>
+      <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
+        The first line is the saved goal. The second is only what the last observation saw.
+      </p>
+    </header>
+  )
+}
+
+function GoalDetail({ goal, taskTitle, featured }: { goal: Goal; taskTitle?: string; featured?: FeaturedCase }) {
   const q = openQuestion(goal)
   const agreed = goal.terms.filter((t) => t.status === 'agreed')
   const proposed = goal.terms.filter((t) => t.status === 'proposed')
@@ -47,21 +85,7 @@ function GoalDetail({ goal, taskTitle }: { goal: Goal; taskTitle?: string }) {
 
   return (
     <>
-      <header className="flex flex-col gap-3">
-        <p className="font-mono text-xs text-muted-foreground">Standing goal · since {dayClock(goal.createdAt)}</p>
-        <h1 className="text-pretty text-2xl font-semibold leading-tight tracking-tight">{goal.text}</h1>
-        <p className="flex flex-wrap items-center gap-2 text-sm">
-          <span className={cn('size-2.5 rounded-full', goal.dropped ? 'bg-muted-foreground' : goalTone[goal.status])} aria-hidden="true" />
-          {goal.dropped ? (
-            <span className="text-muted-foreground">Dropped {dayClock(goal.dropped.at)}. No more checks run.</span>
-          ) : (
-            <>
-              <span className={cn('font-medium', goalText[goal.status])}>{goalWord[goal.status]}</span>
-              {goal.checkedAt ? <span className="text-muted-foreground">· last checked {clock(goal.checkedAt)}</span> : null}
-            </>
-          )}
-        </p>
-      </header>
+      <GoalHeader goal={goal} />
 
       {q ? <AnswerQuestion question={q} terms={goal.terms} /> : null}
 
@@ -69,14 +93,16 @@ function GoalDetail({ goal, taskTitle }: { goal: Goal; taskTitle?: string }) {
         {goal.asked ? (
           <figure className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4">
             <blockquote className="text-pretty text-base leading-relaxed">{`\u201C${goal.asked}\u201D`}</blockquote>
-            <figcaption className="font-mono text-xs text-muted-foreground">You · {dayClock(goal.createdAt)}</figcaption>
+            <figcaption className="font-mono text-xs text-muted-foreground">
+              You · {goal.featured ? utcDay(goal.createdAt) : dayClock(goal.createdAt)}
+            </figcaption>
           </figure>
         ) : (
           <p className="text-sm text-muted-foreground">The operator set this goal up. You have not asked for it in your own words.</p>
         )}
       </Section>
 
-      <Section title="Current definition" note="This is the goal the next check runs against.">
+      <Section title={`Saved definition · revision ${goal.revision}`} note="Only agreed terms are saved. The next check runs against these.">
         {agreed.length ? (
           <TermList terms={agreed} />
         ) : (
@@ -85,7 +111,7 @@ function GoalDetail({ goal, taskTitle }: { goal: Goal; taskTitle?: string }) {
       </Section>
 
       {proposed.length ? (
-        <Section title="Proposed by the operator" note="Its reading of your request. Not agreed until you answer.">
+        <Section title="Proposed by the operator" note="Its reading of your request. Not part of the saved goal until you agree.">
           <TermList terms={proposed} />
         </Section>
       ) : null}
@@ -112,40 +138,46 @@ function GoalDetail({ goal, taskTitle }: { goal: Goal; taskTitle?: string }) {
         </Section>
       ) : null}
 
-      <Section title="Latest check" note="Each check runs in a fresh worker. The harness keeps the result after the worker exits.">
-        {goal.command ? (
-          <div className="flex flex-col gap-3">
-            <p className="text-pretty text-sm">
-              <span className={cn('font-medium', goalText[goal.status])}>{goalWord[goal.status]}</span>
-              {goal.observed ? ` · ${goal.observed}` : ''}
-            </p>
-            <Evidence command={goal.command} output={goal.output} seq={goal.checkedSeq} />
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">No check has run yet.</p>
-        )}
-      </Section>
+      {featured ? (
+        <FeaturedSections c={featured} />
+      ) : (
+        <>
+          <Section title="Latest check" note="Each check runs in a fresh worker. The harness keeps the result after the worker exits.">
+            {goal.command ? (
+              <div className="flex flex-col gap-3">
+                <p className="text-pretty text-sm">
+                  <span className={cn('font-medium', goalText[goal.status])}>{goalWord[goal.status]}</span>
+                  {goal.observed ? ` · ${goal.observed}` : ''}
+                </p>
+                <Evidence command={goal.command} output={goal.output} seq={goal.checkedSeq} />
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">No check has run yet.</p>
+            )}
+          </Section>
 
-      {checks.length > 1 ? (
-        <Section title="Check history">
-          <ol className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-            {checks.map((c) => (
-              <li key={c.seq}>
-                <details>
-                  <summary className="flex min-h-12 cursor-pointer items-center gap-3 px-4 py-2.5">
-                    <span className="w-11 shrink-0 font-mono text-xs text-muted-foreground">{clock(c.at)}</span>
-                    <span className={cn('size-2 shrink-0 rounded-full', goalTone[c.status])} aria-hidden="true" />
-                    <span className="min-w-0 flex-1 text-pretty text-sm">{c.observed}</span>
-                  </summary>
-                  <div className="px-4 pb-4">
-                    <Evidence command={c.command} output={c.output} seq={c.seq} />
-                  </div>
-                </details>
-              </li>
-            ))}
-          </ol>
-        </Section>
-      ) : null}
+          {checks.length > 1 ? (
+            <Section title="Check history">
+              <ol className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                {checks.map((c) => (
+                  <li key={c.seq}>
+                    <details>
+                      <summary className="flex min-h-12 cursor-pointer items-center gap-3 px-4 py-2.5">
+                        <span className="w-11 shrink-0 font-mono text-xs text-muted-foreground">{clock(c.at)}</span>
+                        <span className={cn('size-2 shrink-0 rounded-full', goalTone[c.status])} aria-hidden="true" />
+                        <span className="min-w-0 flex-1 text-pretty text-sm">{c.observed}</span>
+                      </summary>
+                      <div className="px-4 pb-4">
+                        <Evidence command={c.command} output={c.output} seq={c.seq} />
+                      </div>
+                    </details>
+                  </li>
+                ))}
+              </ol>
+            </Section>
+          ) : null}
+        </>
+      )}
 
       {goal.task ? (
         <Section title="Set up by">
@@ -158,6 +190,208 @@ function GoalDetail({ goal, taskTitle }: { goal: Goal; taskTitle?: string }) {
           </Link>
         </Section>
       ) : null}
+    </>
+  )
+}
+
+function Facts({ rows }: { rows: { k: string; v: React.ReactNode; mono?: boolean }[] }) {
+  return (
+    <dl className="flex flex-col divide-y divide-border">
+      {rows.map((r) => (
+        <div key={r.k} className="flex items-baseline justify-between gap-4 py-2 text-sm">
+          <dt className="shrink-0 text-muted-foreground">{r.k}</dt>
+          <dd className={cn('min-w-0 break-all text-right', r.mono && 'font-mono text-xs')}>{r.v}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function IdLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <Link href={href} className="font-mono text-xs underline underline-offset-4 hover:text-foreground">
+      {children}
+    </Link>
+  )
+}
+
+function FeaturedSections({ c }: { c: FeaturedCase }) {
+  const { subgoal: sg, work, attempt, artifact, service, observation: o, review: r } = c
+  const activity = caseActivity(c, 'goal')
+  const decisive = activity.find((i) => i.ref === o.id && i.kind === 'verification')?.seq ?? 0
+  const artifactHref = `/work/${work.id}#${artifact.id}`
+
+  return (
+    <>
+      <Section title="Delivery" note="The operator split delivery into a subgoal and delegated it to a worker.">
+        <Link
+          href={`/goals/${sg.id}`}
+          className="flex min-h-14 items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 hover:bg-secondary/60"
+        >
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="text-pretty text-sm font-medium">{sg.text}</span>
+            <span className="font-mono text-xs text-muted-foreground">
+              {sg.id} · Delivered · revision {sg.revision} · attempt {attempt.id} exited {attempt.exitCode}
+            </span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </Link>
+      </Section>
+
+      <section id={o.id} aria-labelledby={`${o.id}-h`} className="flex scroll-mt-24 flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 id={`${o.id}-h`} className="text-sm font-semibold">
+            Who checked it, and when
+          </h2>
+          <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
+            An observation from outside the worker. It decides the Holding label above.
+          </p>
+        </div>
+        <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+          <ol className="flex flex-col gap-2 text-sm">
+            <li className="flex gap-3">
+              <span className="w-16 shrink-0 font-mono text-xs leading-5 text-muted-foreground">{utcClock(o.changedAt, true)}</span>
+              <span className="text-pretty">
+                Changed the mode to <span className="font-mono">{o.changedTo}</span>
+              </span>
+            </li>
+            <li className="flex gap-3">
+              <span className="w-16 shrink-0 font-mono text-xs leading-5 text-muted-foreground">{utcClock(o.at, true)}</span>
+              <span className="text-pretty">
+                Measured <span className="font-mono">{o.measured}</span> on the target and{' '}
+                <span className="font-mono">{o.sibling.mode}</span> on the sibling, which was left alone
+              </span>
+            </li>
+          </ol>
+          <Evidence command={o.command} output={o.output} />
+          <Facts
+            rows={[
+              { k: 'Observation', v: o.id, mono: true },
+              { k: 'Checked by', v: o.source.label },
+              { k: 'Against', v: `Goal revision ${o.goalRevision}` },
+              { k: 'Service under test', v: <a href={`#${service.id}`} className="underline underline-offset-4">{service.id}</a>, mono: true },
+              { k: 'File it runs', v: <IdLink href={artifactHref}>{artifact.id}</IdLink>, mono: true },
+            ]}
+          />
+          <p className="text-xs text-muted-foreground">Times are fixed fixture times in UTC.</p>
+        </div>
+      </section>
+
+      <section id={service.id} aria-labelledby={`${service.id}-h`} className="flex scroll-mt-24 flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 id={`${service.id}-h`} className="text-sm font-semibold">
+            What kept running after the worker exited
+          </h2>
+          <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
+            The worker exited at {utcClock(attempt.endedAt, true)}. The harness then started this service from its file.
+          </p>
+        </div>
+        <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+          <p className="flex items-center gap-2 text-sm font-medium">
+            <span className="size-2 rounded-full bg-verified" aria-hidden="true" />
+            {service.name} · running
+          </p>
+          <Evidence command={service.command} />
+          <Facts
+            rows={[
+              { k: 'Service', v: service.id, mono: true },
+              { k: 'Runs', v: <IdLink href={artifactHref}>{`${artifact.filename} (${artifact.id})`}</IdLink> },
+              { k: 'Scheduler', v: `${service.scheduler} job ${service.job}` },
+              { k: 'Started by', v: service.startedBy },
+              { k: 'Started', v: `${utcClock(service.startedAt, true)} UTC`, mono: true },
+            ]}
+          />
+        </div>
+      </section>
+
+      <section id={r.id} aria-labelledby={`${r.id}-h`} className="flex scroll-mt-24 flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 id={`${r.id}-h`} className="text-sm font-semibold">
+            Operator review
+          </h2>
+          <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
+            A goal review reads evidence. It does not need a worker, so no container was launched.
+          </p>
+        </div>
+        <figure className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+          <blockquote className="text-pretty text-base leading-relaxed">{`\u201C${r.report}\u201D`}</blockquote>
+          <figcaption className="text-xs text-muted-foreground">
+            Cites{' '}
+            {r.cites.map((id) => (
+              <a key={id} href={`#${id}`} className="font-mono underline underline-offset-4">
+                {id}
+              </a>
+            ))}
+          </figcaption>
+          <Facts
+            rows={[
+              { k: 'Review', v: r.id, mono: true },
+              { k: 'Operator run', v: r.run, mono: true },
+              { k: 'Operator', v: r.operator, mono: true },
+              { k: 'Assessed', v: `Goal revision ${r.goalRevision}` },
+              { k: 'Workers started', v: String(r.workersStarted) },
+              { k: 'At', v: `${utcClock(r.at, true)} UTC`, mono: true },
+            ]}
+          />
+        </figure>
+      </section>
+
+      <Section title="Why the goal is still active">
+        <p className="text-pretty rounded-xl border border-border bg-card p-4 text-sm leading-relaxed">{r.decision.rationale}</p>
+      </Section>
+
+      <Section title="Activity" note="Each step names who acted. Harness tool calls expand in place.">
+        <EvidenceTrail items={activity} outcomeSeq={decisive} />
+      </Section>
+    </>
+  )
+}
+
+function SubgoalDetail({ c }: { c: FeaturedCase }) {
+  const { goal, subgoal: sg, work, attempt, artifact } = c
+  return (
+    <>
+      <header className="flex flex-col gap-3">
+        <p className="font-mono text-xs text-muted-foreground">
+          Subgoal of{' '}
+          <Link href={`/goals/${goal.id}`} className="underline underline-offset-4">
+            {goal.text}
+          </Link>{' '}
+          · revision {sg.parentRevision}
+        </p>
+        <h1 className="text-pretty text-2xl font-semibold leading-tight tracking-tight">{sg.text}</h1>
+        <p className="text-sm font-medium">Delivered · Revision {sg.revision}</p>
+      </header>
+
+      <Section title="Delegated work">
+        <Link
+          href={`/work/${work.id}`}
+          className="flex min-h-14 items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 hover:bg-secondary/60"
+        >
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="text-pretty text-sm font-medium">{work.title}</span>
+            <span className="font-mono text-xs text-muted-foreground">
+              {work.id} · attempt {attempt.id} · exit {attempt.exitCode}
+            </span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </Link>
+      </Section>
+
+      <Section title="What delivered it">
+        <Link
+          href={`/work/${work.id}#${artifact.id}`}
+          className="flex min-h-14 items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 hover:bg-secondary/60"
+        >
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="font-mono text-sm">{artifact.filename}</span>
+            <span className="break-all font-mono text-xs text-muted-foreground">
+              {artifact.id} · sha256 {artifact.sha256.slice(0, 12)}
+            </span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </Link>
+      </Section>
     </>
   )
 }
