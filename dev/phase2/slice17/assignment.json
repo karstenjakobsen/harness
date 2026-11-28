@@ -1,6 +1,0 @@
-{
-  "parent_title": "Prepare an equipment inventory",
-  "goal_title": "Deliver a sensor index",
-  "brief": "Write the fictional sensor labels Alder, Birch and Cedar in alphabetical order, one per line, to equipment-index.txt. Choose any helpful guidance from the available catalog.",
-  "filename": "equipment-index.txt"
-}

@@ -27,7 +27,7 @@ Before starting each run, `operator ask` imports the committed Harness skill
 catalog into the selected workspace. A recorded session can discover descriptions
 with `list_skills()` and choose exact instructions with `read_skill(id, revision)`.
 An invalid catalog stops startup before a run is created. Inspect
-`operator run show RUN_ID` for the skill revisions each call listed or read. [Skill catalog and provenance](README.md#plan-with-versioned-skills)
+`operator run show RUN_ID` for the skill revisions each call listed or read. [Skill catalog and provenance](docs/operator.md#plan-with-versioned-skills)
 
 The delegated session exposes
 `complete_goal(goal_id, expected_revision, evidence_ids, rationale)`.
@@ -49,7 +49,7 @@ deciding how to proceed.
 
 `operator ask` records Harness MCP activity in the workspace database. The
 two history commands read its typed references and outcomes without requiring
-`--trace-file`. [HTTP and CLI activity contract](README.md#operator-activity)
+`--trace-file`. [HTTP and CLI activity contract](docs/http-api.md#operator-activity)
 
 ## Workspace users and operators
 
@@ -124,13 +124,13 @@ operator goal create --title "Track food" --duration-days 7
 
 ## Worker assignments
 
-Slice 16 adds `WorkAPI.delegate_work` through the public Python model only.
+`WorkAPI.delegate_work` is available through the public Python model only.
 The trusted owner grants delegation for one goal with `grant_delegation`;
 `GoalAPI.start_run(delegation_grant_id=...)` binds that exact authority. There is
 no delegation CLI command or operator MCP tool yet. Existing commands below
 retain their command arguments. Run inspection now includes the exact
 `delegation_grant_id`, null on other run types, consistently through Python,
-HTTP and MCP. [Model delegation](README.md#delegate-a-work-item-through-python)
+HTTP and MCP. [Model delegation](docs/worker-handoff.md#delegate-a-work-item-through-python)
 
 These owner commands use `WorkAPI` and print JSON, except `serve-mcp`, which
 runs until interrupted. All accept `operator work --workspace PATH COMMAND`.
@@ -150,10 +150,7 @@ skill catalog and records exact revisions.
 | `operator work show ATTEMPT_ID` | Calls `WorkAPI.get_attempt_details` to read persisted `attempt`, `work_item`, worker MCP `calls` and saved `artifact` metadata in one SQLite read snapshot. Runtime fields may be null. `trace_path` is null. |
 | `operator work artifact GOAL_ID --output NEW_PATH` | Copies the latest saved artifact for the goal into a new file and returns metadata. Preserves existing output files. Works after scratch cleanup and credential revocation. |
 
-Keep the credential outside scratch and seed receipts. The owner binds scratch,
-issues the private credential file, serves MCP and revokes the credential using
-the documented shell sequence. Slice 11 can reuse these installed CLI commands.
-[Manual handoff sequence](README.md#prepare-an-attempt-and-hand-off-a-file)
+See the [worker handoff guide](docs/worker-handoff.md) for preparation, credentials, rendering and artifact recovery.
 
 Worker MCP exposes `get_work_brief()`, `list_skills()`,
 `read_skill(id, revision)` and `submit_work_result(relative_path)`. Each request
@@ -166,70 +163,57 @@ bytes with the attempt, goal revision, operator and grant. An authorized retry
 of that path returns the original artifact after scratch changes or cleanup.
 Another path conflicts. Goal completion remains a separate decision.
 
-The Codex container worker runs with `--sandbox danger-full-access`.
-Docker's default security profiles and the container's user and mounts supply
-its execution boundary. The development experiment persists terminal outcomes
-before teardown. Repeating `run` for a `verify_pending` receipt retries the
-Harness export. Recovering an interrupted active run revokes its credential,
-stops its owned MCP process and removes its runtime, job and volumes. Another
-execution uses a fresh attempt. [Experiment commands and recovery](README.md#run-the-slice-11-worker-experiment)
+## Public Python and HTTP interfaces
 
-`make worker-image` builds the Codex image as `harness-worker:slice10`.
-`dev/worker/Dockerfile.Kiro` builds the Kiro image. Each image installs its own
-launcher as `harness-worker run --attempt-id ID`. The person launching the workload
-provides scratch, endpoint, credential and model access at runtime. During Phase 2,
-we render Jinja and submit jobs directly to Nomad. [Phase 2 plan](docs/phase2/phase2.md) · [Slice 14 evidence](docs/phase2/SLICE14_EVIDENCE.md)
+Import public names from `harness_api`; models own authority, validation,
+persistence and transactions. See [HTTP routes and activity](docs/http-api.md)
+for the FastAPI contracts and [identity and attribution](TERMINOLOGY.md#identity-and-attribution).
 
-## Development commands
-
-The development `dev/phase2/experiment.py render --receipt PATH --image DIGEST`
-command uses the public `render_nomad_worker_job` function for worker jobs.
-Its optional `--task-user UID:GID` supplies a concrete runtime user; the default
-is the invoking host user's UID/GID. The caller adds experiment metadata and any
-Kiro probe flag before saving the job and digest. Rendering submits nothing.
-For worker rendering, an omitted `--mcp-url` uses the loopback default;
-an explicitly empty value is rejected.
-Worker/model/effort/auth flags, saved-launch fallback and no-flags Codex behavior
-retain their meanings. [Renderer inputs and boundary](README.md#render-a-nomad-worker-job)
-
-| Command | What it does |
+| Interface | Purpose |
 | --- | --- |
-| `make setup` | Installs the locked workspace and development dependencies into `.venv` using `uv`, caching runtime artifacts for the offline wheel test. |
-| `make api` | Starts FastAPI at `http://127.0.0.1:8000`. |
-| `make nomad-server` | Starts the checkout’s Nomad 2.1.1 Compose service and waits for its leader health check. |
-| `make nomad-agent` / `make nomad-up` | Starts or reuses the Compose server and systemd user client, then waits for the host client to report a healthy Docker driver. |
-| `make test-nomad` | Brings up the development cluster and checks workload exit, concurrent start, repeated stop, literal arguments and refusal of a second placement. Cleans up its test jobs. |
-| `make test-phase2` | Builds the generic worker image, seeds an empty workspace, shows the rendered checkpoint and explicitly submits one real Codex worker to Nomad. Requires MCP brief reads and submission, one worker session, zero AI operator sessions and Harness file retrieval after exit and cleanup. |
-| `make test-phase2-smoke` | Runs optional deterministic city-writing and exit-7 scheduler smoke tests using the same renderer. Saves separate receipts and output files. |
-| `make test-phase2-standing` | Runs Slice 12 with one live worker delivering a script, a separate explicit Nomad service submission, startup and drift corrections, and a four-second observation after confirmed shutdown. |
-| `make test-phase2-watch` | Runs Slice 13 with one live city worker. Follows the task's stdout and stderr under `phase2/activity/ATTEMPT_ID/`, confirms Nomad still reports the task running after a displayed event, records the task outcome and submission audit before cleanup, then replays by attempt ID. |
-| `make nomad-down` | Attempts client and Compose cleanup independently. Removes the checkout’s Compose server, network and data volume and reports a failure if it cannot verify the systemd client cleanup. |
-| `make check` | Runs Ruff lint and formatting checks. |
-| `make format` | Formats files with Ruff. |
-| `make test` | Runs the offline test suite. |
-| `make worker-image` | Builds the thin worker image as `harness-worker:slice10`. Set `WORKER_IMAGE` to choose another build tag. |
-| `make test-live` | Runs the signed-in operator scenarios for plans, progress, delegation, revision history, skills and HTTP attribution. |
-| `make test-live-extended` | Invokes the same signed-in operator suite as `make test-live`. The historical Slice 10 Docker handoff results are archived. |
-| `uv run --package harness-mcp harness_mcp` | Starts the standalone MCP server over stdio. |
+| `UserAPI`, `OperatorAPI` | Workspace accounts, registered operators, assignments and unregistration. |
+| `GoalAPI` | Goals/revisions, observations, assessments, decisions, grants, operator runs and call history. |
+| `SkillAPI`, `read_skill_catalog` | Committed catalog import, exact revision reads and their provenance. |
+| `WorkAPI` | Immutable work items, delegated creation, attempts, scratch bindings, credential grants, worker calls and saved artifacts. |
+| `NomadWorkerAttempt`, `NomadWorkerRuntimeBinding`, `render_nomad_worker_job` | Pure worker job rendering from explicit selection and prepared bindings; no database, credential lookup or dispatch. [Inputs](docs/worker-handoff.md#render-a-nomad-worker-job) |
+| `WorkloadSpec`, `NomadBackend.start/inspect/stop` | Submit and observe the separate digest-pinned workload contract on a caller-selected cluster. [Local Nomad](docs/local-nomad.md) |
 
-The development-only `dev/phase2/standing.py` commands accept `--receipt` pointing
-to the existing worker receipt. `checkpoint` uses the owner CLI to retrieve and
-verify the script, stages it read-only and renders a separate service job without
-submitting it. Checkpoint retries retain their selected image and discard failed
-staging. `submit` rechecks the script and job digests and sends the validated job
-bytes once. The file-mode fixture seeds the goal with `--duration standing`.
-`observe` requires startup correction before deliberately introducing drift.
-`stop` confirms shutdown and samples the reset target for four seconds. After
-verification it saves `cleanup_pending`. Both `stop` and `cleanup` can resume
-teardown from that phase and finalize the verified receipt. For an abandoned
-experiment, `cleanup` removes the recorded job, volumes and directories.
-Scheduler commands accept `--nomad-addr` and keep the original destination.
-[Manual sequence and acceptance](README.md#run-the-slice-12-standing-service-experiment)
+Rendering a worker job and submitting a `WorkloadSpec` are separate supported
+capabilities. There is no `launch_attempt` operation or operator delegation MCP
+tool yet. Owner CLI work commands retain their current contracts.
 
-The development-only `dev/phase2/watch.py run --receipt PATH` executes a rendered
-worker receipt through `experiment.run` while capturing its task streams. It
-accepts the same `--nomad-addr`, `--auth-file` and `--timeout` options.
-`watch.py replay --workspace PATH --attempt-id ID` prints the saved activity
-using selected fields and reports the capture status, the live event's location,
-Nomad's task outcome and the submission check. It contacts neither Nomad nor MCP.
-[Watch and replay](README.md#watch-a-worker-attempt-and-replay-its-activity)
+## MCP tools
+
+The standalone operator server runs with
+`uv run --package harness-mcp harness_mcp`. Worker MCP is served separately by
+`operator work --workspace PATH serve-mcp`; its Bearer credential fixes the
+attempt and exact grant.
+
+| Surface | Callable tools and authority |
+| --- | --- |
+| Operator reads | `list_goals`, `get_goal_tree`, `get_goal_progress`, `list_skills`, `read_skill` |
+| Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
+| Definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target |
+| Completion grants | `complete_goal`; exact subgoal, current revision, citations and rationale |
+| Worker | `get_work_brief`, `list_skills`, `read_skill`, `submit_work_result`; credential-bound attempt authority |
+
+## Make targets
+
+| Target | Purpose |
+| --- | --- |
+| `make setup` | Install locked workspace/development dependencies, including wheel-test preparation. |
+| `make api` | Run FastAPI on `127.0.0.1:8000`. |
+| `make check`, `make format` | Check lint/formatting, or apply formatting. |
+| `make test` | Run offline package tests, including the installed API wheel and worker entrypoints. |
+| `make test-live` | Run signed-in operator acceptance separately. |
+| `make test-live-extended` | Alias for `test-live`; retained contract. |
+| `make worker-image [WORKER_IMAGE=TAG]` | Build the Codex image from `workers/Dockerfile`. [Both worker builds](docs/worker-handoff.md#build-worker-images) |
+| `make nomad-server`, `make nomad-agent` | Start the local server, then the Docker-capable host client. |
+| `make nomad-up` | Start both cluster components. [Prerequisites](docs/local-nomad.md) |
+| `make test-nomad` | Start/reuse the local cluster and test deterministic workloads through `NomadBackend`. |
+| `make nomad-down` | Stop this checkout's client and remove its Compose server **and data volume**, discarding local Nomad state. |
+
+The launcher also supports `infra/nomad/cluster.sh identity` for diagnostics and
+`assert-down` for cold-start/teardown checks. Use a disposable checkout for
+acceptance, check the reserved ports, and leave an existing developer cluster
+running. [Transition and state-loss warning](docs/local-nomad.md#directory-transition-and-data-loss)

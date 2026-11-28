@@ -1,8 +1,9 @@
 # Harness engineering guidelines
 
 - Read the [terminology and attribution rules](TERMINOLOGY.md) and the [command catalog](CATALOG.md). And update accordingly if you make changes to source. 
-- Follow the active [Phase 3 Slice 17 decision](docs/phase3/SLICE17.md) and its [implementation checklist](docs/phase3/SLICE17_TODO.md). The public Nomad worker renderer and packaged Jinja template belong in `packages/harness_api`; production must never import, execute or read `dev/`. The Phase 2 command translates its own inputs and adds its experiment metadata/probe flag after rendering. Fresh Slice 17 references are captured before extraction; full comparisons belong to that command using a built wheel. This slice renders only: no submissions, AI sessions, database schema changes or new launch tools.
-- Phase 1 and Phase 2 plans and evidence are retained in `docs/phase1/` and `docs/phase2/`. The [Phase 2 plan](docs/phase2/phase2.md) and [prerequisite checklist](docs/phase2/PHASE2_DECOUPLING_TODO.md) document the preparation/execution boundary: Harness prepares attempts and serves worker MCP. We launch workloads ourselves by rendering Jinja and submitting the job directly to Nomad.
+- Follow the active [Phase 3 Slice 18 decision](docs/phase3/SLICE18.md) and [checklist](docs/phase3/SLICE18_TODO.md). Worker images and entrypoints live in `workers/`; the supported local cluster setup lives in `infra/nomad/`. The public worker renderer, packaged template and Nomad adapter stay in `packages/harness_api`. Keep rendering separate from submission; this cleanup adds no launch operation or credential workflow.
+- Use the [worker handoff](docs/worker-handoff.md) and [local Nomad](docs/local-nomad.md) guides for supported procedures. Historical plans and evidence run at their recorded revisions; see the [archive note](docs/README.md). Preserve every existing evidence script and capture unchanged.
+- Nomad acceptance uses a disposable checkout. Require `infra/nomad/cluster.sh assert-down` and free reserved ports before startup. Leave an existing developer cluster running and report the prerequisite. `make nomad-down` deletes its cluster data volume: clean up only resources created by the acceptance run, including a partial start, and never run teardown after a failed preflight.
 
 ## API and adapter boundaries
 
