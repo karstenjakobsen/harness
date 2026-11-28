@@ -1,7 +1,6 @@
 [dependency-groups]
 dev = [
     "httpx2>=2.16,<3",
-    "jinja2>=3.1,<4",
     "pytest>=9,<10",
     "ruff>=0.15.11",
     "uv-build>=0.9.27,<0.10.0",
@@ -15,7 +14,7 @@ markers = [
     "live: requires a signed-in Codex session and the real MCP server",
     "nomad: runs workloads on the development Nomad cluster",
 ]
-testpaths = ["packages/harness_api/tests", "packages/harness_mcp/tests", "packages/harness_operator/tests", "dev/phase2"]
+testpaths = ["packages/harness_api/tests", "packages/harness_mcp/tests", "packages/harness_operator/tests"]
 
 [tool.ruff]
 target-version = "py314"

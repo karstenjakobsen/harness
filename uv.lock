@@ -12,7 +12,6 @@ members = [
 [manifest.dependency-groups]
 dev = [
     { name = "httpx2", specifier = ">=2.16,<3" },
-    { name = "jinja2", specifier = ">=3.1,<4" },
     { name = "pytest", specifier = ">=9,<10" },
     { name = "ruff", specifier = ">=0.15.11" },
     { name = "uv-build", specifier = ">=0.9.27,<0.10.0" },

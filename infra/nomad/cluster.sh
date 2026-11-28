@@ -6,13 +6,13 @@ root=$(pwd -P)
 key=$(sha256sum <<<"$root" | cut -c1-12)
 project="harness-nomad-$key"
 unit="harness-nomad-client@$key.service"
-source_unit="$root/dev/nomad/harness-nomad-client@.service"
+source_unit="$root/infra/nomad/harness-nomad-client@.service"
 server_addr=http://127.0.0.1:14646
 mkdir -p .harness/nomad
 exec 9>.harness/nomad/cluster.lock
 flock -w 90 9
 
-compose() { docker compose --project-name "$project" --file dev/nomad/compose.yaml "$@"; }
+compose() { docker compose --project-name "$project" --file infra/nomad/compose.yaml "$@"; }
 fail() { echo "$*" >&2; exit 1; }
 
 start_server() {
@@ -38,7 +38,7 @@ start_client() {
     fi
     [[ $unit_link -ef $source_unit ]] || fail "Another unit already owns $unit_link."
     mkdir -p -- "$unit_link.d"
-    printf '[Service]\nEnvironment="HARNESS_NOMAD_DIR=%s"\n' "$root/dev/nomad" > "$unit_link.d/checkout.conf"
+    printf '[Service]\nEnvironment="HARNESS_NOMAD_DIR=%s"\n' "$root/infra/nomad" > "$unit_link.d/checkout.conf"
     systemctl --user daemon-reload
     systemctl --user start "$unit"
     local deadline=$((SECONDS + 60))
