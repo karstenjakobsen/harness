@@ -4,6 +4,10 @@ Today the two halves exist independently. Slice 17’s renderer knows how to des
 
 I’d give the engineer one new operation on the existing backend, start_worker(attempt, runtime_binding) -> handle. It calls the existing renderer, adds scheduler bookkeeping and the original-allocation guard, and reuses the create-only registration and recovery logic. The returned handle works with the existing inspect() and stop(). The binding already supplies a job ID, so registration, recovery and inspection should use that same ID. Credential references stay in the binding. Secret values stay out of job metadata.
 
+The trusted caller assigns one cluster and job ID per attempt and reuses both after a timeout or lost reply. Retry identity is scoped to that selected cluster and retained job ID; passing the same attempt ID with a different job ID can start another worker. This is a documented caller responsibility for the stateless adapter. A future launch operation can persist the binding.
+
+Before stopping a job, the backend must use its existing job read to check for recognized Harness bookkeeping consistent with the job ID. A valid caller-supplied name alone does not establish ownership. A foreign job must remain running if start_worker() conflicts and stop() is subsequently called; verify that path offline with zero delete requests. Preserve stop support for recognized older generic Harness jobs.
+
 The acceptance test should prove three things.
 1. The rendered contract works on Nomad. Use a tiny digest-pinned fixture image that implements harness-worker run --attempt-id ID. Have it report the attempt ID, write a marker under /workspace, and check that /runtime is read-only. Submit through start_worker() and observe the marker and exit code 0. This exercises the production renderer and backend without a provider login.
 2. Retries preserve identity. Two concurrent starts with identical inputs return the same handle and produce one allocation. Reusing the job ID with a different model, volume or credential-delivery reference conflicts. An offline lost-response test verifies recovery finds the original job.
