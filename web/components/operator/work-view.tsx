@@ -11,22 +11,25 @@ import { OutcomeChip } from './outcome-chip'
 import { EvidenceTrail } from './evidence-trail'
 import { CredentialButton } from './credential-dialog'
 import { Evidence } from './home-view'
-import { incidentOutcome, isTaskFinished, openQuestion, taskOutcome, type Incident, type Projection, type Task } from '@/lib/operator/project'
-import type { TaskHorizon } from '@/lib/operator/types'
+import { caseActivity, featuredRecord, incidentOutcome, isTaskFinished, openQuestion, taskOutcome, type Incident, type Projection, type Task } from '@/lib/operator/project'
+import type { FeaturedCase, TaskHorizon } from '@/lib/operator/types'
 import { runFor } from '@/lib/operator/runs'
-import { clock, dayClock } from '@/lib/operator/format'
+import { clock, dayClock, utcClock, utcDay } from '@/lib/operator/format'
 import { cn } from '@/lib/utils'
 
 export function WorkView({ id }: { id: string }) {
   const { state, loaded } = useOperator()
   const task = state.tasks[id]
   const incident = state.incidents[id]
+  const record = featuredRecord(state, id)
   return (
     <div className="flex flex-1 flex-col">
       <AppHeader back={{ href: '/', label: 'Back to brief' }} />
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 pb-10 pt-5">
         {!loaded ? (
           <div className="h-40 animate-pulse rounded-xl bg-card" aria-busy="true" />
+        ) : record?.kind === 'work' ? (
+          <WorkItemDetail c={record.c} />
         ) : task ? (
           <TaskDetail task={task} state={state} />
         ) : incident ? (
@@ -647,5 +650,157 @@ function DecisionPanel({ incident }: { incident: Incident }) {
       </button>
       <p className="text-xs text-muted-foreground">Or reply below in your own words.</p>
     </fieldset>
+  )
+}
+
+const NONE = 'No execution recorded'
+
+/** Reads execution facts straight from the attempt record. Absent facts are shown as absent, never derived. */
+function WorkItemDetail({ c }: { c: FeaturedCase }) {
+  const { work, subgoal: sg, goal, attempt: a, artifact: art, service } = c
+  const activity = caseActivity(c, 'work')
+  const decisive = activity.find((i) => i.kind === 'completed')?.seq ?? 0
+  const at = (iso?: string) => (iso ? `${utcClock(iso, true)} UTC` : NONE)
+  const rows: { k: string; v: React.ReactNode; mono?: boolean }[] = [
+    { k: 'Attempt', v: a.id || NONE, mono: true },
+    { k: 'Worker', v: a.agent || NONE },
+    { k: 'Image', v: a.image || NONE, mono: true },
+    { k: 'Scheduler', v: a.scheduler || NONE },
+    { k: 'Allocation', v: a.allocation || NONE, mono: true },
+    { k: 'Scheduled', v: at(a.scheduledAt), mono: true },
+    { k: 'Started', v: at(a.startedAt), mono: true },
+    { k: 'Exited', v: at(a.endedAt), mono: true },
+    { k: 'Exit code', v: Number.isInteger(a.exitCode) ? String(a.exitCode) : NONE, mono: true },
+    { k: 'Audited MCP calls', v: String(a.calls.filter((x) => x.channel === 'mcp').length) },
+  ]
+  const opened = new Set(a.skills.filter((s) => s.action === 'opened').map((s) => s.skill))
+  const seen = [...new Set(a.skills.map((s) => s.skill))]
+
+  return (
+    <article className="flex flex-col gap-7">
+      <div className="flex flex-col gap-3">
+        <p className="font-mono text-xs text-muted-foreground">
+          Delegated by {work.delegatedBy.operator} · run {work.delegatedBy.run} · {utcDay(work.delegatedBy.at)}
+        </p>
+        <h1 className="text-balance text-2xl font-semibold leading-tight">{work.title}</h1>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span className="inline-flex h-8 items-center gap-2 rounded-full bg-verified/15 px-3 text-sm font-medium text-verified">
+            <Check className="size-4" aria-hidden="true" />
+            Exited {a.exitCode} · file delivered
+          </span>
+          <Link href={`/goals/${sg.id}`} className="font-mono text-xs text-muted-foreground underline underline-offset-4">
+            for {sg.id} revision {work.subgoalRevision}
+          </Link>
+        </div>
+      </div>
+
+      <Section title="Brief">
+        <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+          <p className="text-pretty text-sm leading-relaxed">{work.brief.summary}</p>
+          <ul className="flex flex-col gap-1.5 text-sm">
+            {work.brief.requirements.map((r) => (
+              <li key={r} className="flex gap-2">
+                <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="text-pretty">{r}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-pretty border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">
+            Deliverable: {work.brief.deliverable}. Serves{' '}
+            <Link href={`/goals/${goal.id}`} className="underline underline-offset-2">
+              {goal.text}
+            </Link>
+          </p>
+        </div>
+      </Section>
+
+      <Section title="Attempt">
+        <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
+          <dl className="flex flex-col divide-y divide-border">
+            {rows.map((r) => (
+              <div key={r.k} className="flex items-baseline justify-between gap-4 py-2 text-sm">
+                <dt className="shrink-0 text-muted-foreground">{r.k}</dt>
+                <dd className={cn('min-w-0 break-all text-right', r.mono && 'font-mono text-xs')}>{r.v}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="flex flex-col gap-2">
+            <p className="text-xs text-muted-foreground">Skills this attempt saw</p>
+            <ul className="flex flex-col gap-1.5">
+              {seen.map((s) => (
+                <li key={s} className="flex items-center justify-between gap-3 text-sm">
+                  <span className="font-mono text-xs">{s}</span>
+                  <span
+                    className={cn(
+                      'shrink-0 rounded-full px-2 py-0.5 text-[11px]',
+                      opened.has(s) ? 'bg-verified/15 text-verified' : 'bg-secondary text-muted-foreground',
+                    )}
+                  >
+                    {opened.has(s) ? 'Opened instructions' : 'Listed only'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="flex flex-col gap-2">
+            <p className="text-xs text-muted-foreground">Attempt log · shell output, not counted as audited calls</p>
+            <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-well px-3 py-2 font-mono text-xs leading-relaxed text-muted-foreground">
+              {a.log || NONE}
+            </pre>
+          </div>
+        </div>
+      </Section>
+
+      <section id={art.id} aria-labelledby={`${art.id}-h`} className="flex scroll-mt-24 flex-col gap-2">
+        <h2 id={`${art.id}-h`} className="text-xs font-medium text-muted-foreground">
+          Artifact
+        </h2>
+        <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
+          <div className="overflow-hidden rounded-lg border border-border bg-well">
+            <p className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 font-mono text-xs">
+              <span>{art.filename}</span>
+              <span className="text-muted-foreground">{art.bytes} bytes</span>
+            </p>
+            <pre className="overflow-x-auto px-3 py-2 font-mono text-xs leading-relaxed">{art.preview}</pre>
+          </div>
+          <dl className="flex flex-col divide-y divide-border">
+            {[
+              { k: 'Artifact', v: art.id },
+              { k: 'SHA-256', v: art.sha256 },
+              { k: 'Type', v: art.mediaType },
+              { k: 'Produced by', v: `attempt ${art.attempt}` },
+              { k: 'Goal revision', v: `${art.goalRevision}` },
+              { k: 'Saved', v: `${utcClock(art.savedAt, true)} UTC` },
+              { k: 'Stored at', v: art.store },
+            ].map((r) => (
+              <div key={r.k} className="flex items-baseline justify-between gap-4 py-2 text-sm">
+                <dt className="shrink-0 text-muted-foreground">{r.k}</dt>
+                <dd className="min-w-0 break-all text-right font-mono text-xs">{r.v}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
+            The harness kept this file after the worker exited at {utcClock(a.endedAt, true)}. It is shown as text; nothing
+            in this console runs it. The digest is SHA-256 over the bytes shown.
+          </p>
+        </div>
+      </section>
+
+      <Section title="Outcome">
+        <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 text-sm">
+          <p className="text-pretty leading-relaxed">
+            Exit code {a.exitCode}. Delivered {sg.id} revision {sg.revision}. The harness then started service{' '}
+            <span className="font-mono text-xs">{service.id}</span> from this file.
+          </p>
+          <Link href={`/goals/${goal.id}#${service.id}`} className="self-start text-xs underline underline-offset-4">
+            See what kept running and who checked it
+          </Link>
+        </div>
+      </Section>
+
+      <Section title="Activity">
+        <EvidenceTrail items={activity} outcomeSeq={decisive} />
+      </Section>
+    </article>
   )
 }

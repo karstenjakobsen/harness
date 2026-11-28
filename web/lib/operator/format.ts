@@ -2,6 +2,21 @@ export function clock(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
+/** Fixture records carry fixed times, so they read the same in every browser. */
+export function utcClock(iso: string, seconds = false) {
+  return new Date(iso).toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(seconds ? { second: '2-digit' } : {}),
+    hour12: false,
+    timeZone: 'UTC',
+  })
+}
+
+export function utcDay(iso: string) {
+  return `${new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} · ${utcClock(iso)} UTC`
+}
+
 export function dayClock(iso: string, now = Date.now()) {
   const d = new Date(iso)
   const days = Math.floor((now - d.getTime()) / 86_400_000)

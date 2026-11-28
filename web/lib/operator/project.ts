@@ -7,12 +7,14 @@ import type {
   CredentialField,
   DecisionOption,
   DnsRecordChange,
+  FeaturedCase,
   GoalTerm,
   OperatorEvent,
   SelfTest,
   TaskHorizon,
   VerificationMethod,
 } from './types'
+import { FEATURED_CASE } from './scenario'
 
 export type TrailKind =
   | 'received'
@@ -45,6 +47,10 @@ export type TrailItem = {
   tone?: 'good' | 'bad' | 'attention'
   link?: { href: string; label: string }
   skill?: SkillRef
+  /** Who acted, for fixture records that carry explicit attribution. */
+  actor?: string
+  /** Record ID shown in place of the event number for fixture records. */
+  ref?: string
 }
 
 export type Verification = {
@@ -253,7 +259,14 @@ export type Goal = {
   id: string
   text: string
   check: string
+  /** Status of the last observation, not of the saved goal. The saved goal is active until dropped. */
   status: 'holding' | 'drift' | 'blocked' | 'unknown'
+  /** Revision of the saved definition. Only agreed terms belong to it. */
+  revision: number
+  /** Delivery subgoal, when one was delegated. */
+  subgoal?: string
+  /** True for the featured case, whose records come from a static fixture with fixed UTC times. */
+  featured?: boolean
   /** Set when an owner task created this goal. */
   task?: string
   observed?: string
@@ -340,9 +353,11 @@ export type Projection = {
   goals: Record<string, Goal>
   goalOrder: string[]
   messages: Message[]
+  /** Linked fixture records for the featured goal. Not event-sourced. */
+  featured?: FeaturedCase
 }
 
-export const emptyProjection: Projection = {
+const baseProjection: Projection = {
   lastSeq: 0,
   missionHistory: [],
   catalogHistory: [],
@@ -362,6 +377,139 @@ export const emptyProjection: Projection = {
   goals: {},
   goalOrder: [],
   messages: [],
+}
+
+/** Projects the featured fixture into the same goal record the list and brief read. */
+export function withFeatured(p: Projection, c: FeaturedCase): Projection {
+  const g = c.goal
+  const o = c.observation
+  const goal: Goal = {
+    id: g.id,
+    text: g.text,
+    check: g.check,
+    status: o.status,
+    revision: g.revision,
+    subgoal: g.subgoal,
+    featured: true,
+    observed: `Mode ${o.measured}`,
+    checkedAt: o.at,
+    command: o.command,
+    output: o.output,
+    createdAt: g.createdAt,
+    createdSeq: 0,
+    asked: g.asked,
+    terms: g.terms,
+    checks: [],
+    questions: [],
+  }
+  return { ...p, featured: c, goals: { ...p.goals, [g.id]: goal }, goalOrder: [g.id, ...p.goalOrder] }
+}
+
+export const emptyProjection: Projection = withFeatured(baseProjection, FEATURED_CASE)
+
+/** Featured records a route id can resolve to. */
+export function featuredRecord(p: Projection, id: string) {
+  const c = p.featured
+  if (!c) return undefined
+  if (id === c.goal.id) return { kind: 'goal' as const, c }
+  if (id === c.subgoal.id) return { kind: 'subgoal' as const, c }
+  if (id === c.work.id || id === c.attempt.id) return { kind: 'work' as const, c }
+  return undefined
+}
+
+const CASE_SEQ = 900_000
+
+/**
+ * Activity for the featured case, labelled by actor and action. Only harness MCP calls
+ * carry a command; shell output stays in the attempt log.
+ */
+export function caseActivity(c: FeaturedCase, scope: 'goal' | 'work'): TrailItem[] {
+  const a = c.actors
+  const items: TrailItem[] = []
+  const add = (i: Omit<TrailItem, 'seq'>) => items.push({ ...i, seq: CASE_SEQ + items.length })
+  if (scope === 'goal') {
+    add({ at: c.goal.createdAt, kind: 'message', actor: a.owner.label, title: 'Owner asked for the goal', detail: `\u201C${c.goal.asked}\u201D`, ref: c.goal.id })
+    add({ at: c.goal.revisedAt, kind: 'step', actor: a.operator.label, title: `Operator saved revision ${c.goal.revision}`, detail: 'Saved the agreed terms only. Its own suggestions stay proposed.', ref: c.goal.id })
+  }
+  add({
+    at: c.work.delegatedBy.at,
+    kind: 'step',
+    actor: a.operator.label,
+    title: 'Operator delegated the subgoal',
+    detail: `${c.subgoal.text} Bound to subgoal revision ${c.work.subgoalRevision}.`,
+    ref: c.work.delegatedBy.run,
+    link: { href: `/work/${c.work.id}`, label: c.work.title },
+  })
+  if (scope === 'work') {
+    add({ at: c.attempt.scheduledAt, kind: 'step', actor: a.harness.label, title: `Harness scheduled the attempt on ${c.attempt.scheduler}`, detail: `Allocation ${c.attempt.allocation}`, ref: c.attempt.id })
+    for (const call of c.attempt.calls.filter((x) => x.tool !== 'harness.submit_artifact')) {
+      const title =
+        call.tool === 'harness.read_brief'
+          ? 'Worker read its brief'
+          : call.tool === 'skills.list'
+            ? 'Worker listed skills'
+            : call.tool === 'skills.open'
+              ? 'Worker opened skill instructions'
+              : `Worker called ${call.tool}`
+      const detail =
+        call.tool === 'skills.list'
+          ? 'Seeing a skill in this list does not mean its instructions were read.'
+          : call.tool === 'skills.open'
+            ? 'Read the instructions of write-shell-script.'
+            : undefined
+      add({ at: call.at, kind: 'step', actor: a.worker.label, title, detail, command: `${call.tool} ${call.input}`, output: call.output, ref: `MCP · ${call.tool}` })
+    }
+  }
+  const submit = c.attempt.calls.find((x) => x.tool === 'harness.submit_artifact')
+  if (submit)
+    add({
+      at: submit.at,
+      kind: 'change',
+      actor: a.worker.label,
+      title: 'Worker submitted file',
+      detail: `${c.artifact.filename} saved as ${c.artifact.id}`,
+      command: `${submit.tool} ${submit.input}`,
+      output: submit.output,
+      tone: 'good',
+      ref: c.artifact.id,
+      link: { href: `/work/${c.work.id}#${c.artifact.id}`, label: c.artifact.filename },
+    })
+  add({ at: c.attempt.endedAt, kind: 'completed', actor: a.worker.label, title: `Worker exited with code ${c.attempt.exitCode}`, ref: c.attempt.id })
+  add({
+    at: c.service.startedAt,
+    kind: 'step',
+    actor: a.harness.label,
+    title: `Harness started service ${c.service.name}`,
+    detail: `Runs ${c.artifact.filename} (${c.artifact.id}). Still running after the worker exited.`,
+    ref: c.service.id,
+  })
+  if (scope === 'goal') {
+    const o = c.observation
+    add({ at: o.changedAt, kind: 'change', actor: o.source.label, title: `Observer changed the mode to ${o.changedTo}`, detail: 'Deliberate drift, applied by the fixture observer to test the service.', ref: o.id })
+    add({
+      at: o.at,
+      kind: 'verification',
+      actor: o.source.label,
+      title: 'Observer measured mode',
+      detail: `${o.measured} on the target, ${o.sibling.mode} on the sibling.`,
+      command: o.command,
+      output: o.output,
+      tone: 'good',
+      ref: o.id,
+      link: { href: `#${o.id}`, label: 'Open observation' },
+    })
+    const r = c.review
+    add({
+      at: r.at,
+      kind: 'answer',
+      actor: a.operator.label,
+      title: 'Operator reviewed observation',
+      detail: `\u201C${r.report}\u201D Started ${r.workersStarted} workers.`,
+      ref: r.run,
+      link: { href: `#${r.id}`, label: 'Open review' },
+    })
+  }
+  return items
 }
 
 function withTask(p: Projection, id: string | undefined, fn: (t: Task) => Task): Projection {
@@ -461,6 +609,7 @@ function reduce(p: Projection, e: OperatorEvent): Projection {
             text: e.data.text,
             check: e.data.check,
             status: 'unknown',
+            revision: 1,
             task: e.ref.task,
             createdAt: e.at,
             createdSeq: e.seq,

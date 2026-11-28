@@ -201,6 +201,139 @@ type DataMap = {
   }
 }
 
+/**
+ * Static records for one linked goal-to-evidence story. Every cross-reference is an
+ * explicit ID, so the same attempt, artifact and observation appear on every screen.
+ */
+export type CaseActor = { kind: 'owner' | 'operator' | 'worker' | 'observer' | 'harness'; id: string; label: string }
+
+export type CaseGoal = {
+  id: string
+  text: string
+  asked: string
+  check: string
+  lifecycle: 'active'
+  horizon: 'standing'
+  revision: number
+  createdAt: string
+  revisedAt: string
+  terms: GoalTerm[]
+  subgoal: string
+}
+
+export type CaseSubgoal = {
+  id: string
+  parent: string
+  parentRevision: number
+  text: string
+  revision: number
+  status: 'delivered'
+  createdAt: string
+  work: string
+}
+
+/** channel 'mcp' is an audited harness call. Shell commands live in the attempt log. */
+export type CaseToolCall = { at: string; channel: 'mcp'; tool: string; input: string; output: string }
+
+/** listed: the skill appeared in a skills.list result. opened: its instructions were read. */
+export type CaseSkillActivity = { skill: string; action: 'listed' | 'opened'; at: string }
+
+export type CaseWorkItem = {
+  id: string
+  title: string
+  subgoal: string
+  subgoalRevision: number
+  delegatedBy: { operator: string; run: string; at: string }
+  brief: { summary: string; requirements: string[]; deliverable: string }
+  attempts: string[]
+  artifact: string
+}
+
+export type CaseAttempt = {
+  id: string
+  work: string
+  agent: string
+  image: string
+  scheduler: string
+  allocation: string
+  scheduledAt: string
+  startedAt: string
+  endedAt: string
+  exitCode: number
+  skills: CaseSkillActivity[]
+  calls: CaseToolCall[]
+  log: string
+}
+
+export type CaseArtifact = {
+  id: string
+  filename: string
+  mediaType: string
+  preview: string
+  sha256: string
+  bytes: number
+  attempt: string
+  goal: string
+  goalRevision: number
+  savedAt: string
+  store: string
+}
+
+export type CaseService = {
+  id: string
+  name: string
+  artifact: string
+  command: string
+  scheduler: string
+  job: string
+  startedBy: string
+  startedAt: string
+  status: 'running'
+}
+
+export type CaseObservation = {
+  id: string
+  goal: string
+  goalRevision: number
+  source: CaseActor
+  service: string
+  artifact: string
+  target: string
+  changedAt: string
+  changedTo: string
+  at: string
+  measured: string
+  sibling: { path: string; mode: string }
+  status: 'holding'
+  command: string
+  output: string
+}
+
+export type CaseReview = {
+  id: string
+  run: string
+  operator: string
+  goal: string
+  goalRevision: number
+  at: string
+  cites: string[]
+  report: string
+  decision: { status: 'active'; rationale: string }
+  workersStarted: number
+}
+
+export type FeaturedCase = {
+  goal: CaseGoal
+  subgoal: CaseSubgoal
+  work: CaseWorkItem
+  attempt: CaseAttempt
+  artifact: CaseArtifact
+  service: CaseService
+  observation: CaseObservation
+  review: CaseReview
+  actors: Record<string, CaseActor>
+}
+
 export type EventType = keyof DataMap
 export type EventData<K extends EventType> = DataMap[K]
 
