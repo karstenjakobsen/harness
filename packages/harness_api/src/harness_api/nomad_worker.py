@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 from jinja2 import Environment, StrictUndefined
 
+from .models.work import validate_attempt_id
+
 
 def _text(value: str, label: str) -> None:
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
@@ -25,7 +27,7 @@ class NomadWorkerAttempt:
     effort: str | None = None
 
     def __post_init__(self) -> None:
-        _text(self.attempt_id, "Attempt ID")
+        validate_attempt_id(self.attempt_id)
         if self.worker is None:
             if self.model is not None or self.effort is not None:
                 raise ValueError(
@@ -68,6 +70,8 @@ class NomadWorkerRuntimeBinding:
             ("MCP endpoint", self.mcp_url),
         ):
             _text(value, label)
+        if self.workspace_volume == self.runtime_volume:
+            raise ValueError("Workspace and runtime volumes must be different.")
         if (
             not isinstance(self.image, str)
             or re.fullmatch(r"(?:[^\s]+@)?sha256:[0-9a-f]{64}", self.image) is None

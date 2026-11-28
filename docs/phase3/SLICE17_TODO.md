@@ -103,6 +103,6 @@ using that wheel, with zero masked fields.
 
 
 Completed on 2026-11-28. The [evidence record](SLICE17_EVIDENCE.md) captures
-58 focused tests, the standalone wheel and exact full-command comparisons,
-repository checks and the 396-test offline suite. No workload was submitted
+64 focused tests, the standalone wheel and exact full-command comparisons,
+repository checks and the 402-test offline suite. No workload was submitted
 and no AI session was started.

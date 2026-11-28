@@ -194,7 +194,7 @@ retain their meanings. [Renderer inputs and boundary](README.md#render-a-nomad-w
 
 | Command | What it does |
 | --- | --- |
-| `make setup` | Installs the workspace packages into `.venv` using `uv`. |
+| `make setup` | Installs the locked workspace and development dependencies into `.venv` using `uv`, caching runtime artifacts for the offline wheel test. |
 | `make api` | Starts FastAPI at `http://127.0.0.1:8000`. |
 | `make nomad-server` | Starts the checkout’s Nomad 2.1.1 Compose service and waits for its leader health check. |
 | `make nomad-agent` / `make nomad-up` | Starts or reuses the Compose server and systemd user client, then waits for the host client to report a healthy Docker driver. |

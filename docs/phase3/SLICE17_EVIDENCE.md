@@ -27,9 +27,11 @@ fixtures were not reused.
 
 The test builds a non-editable API wheel with the declared PEP 517 backend,
 locked and installed by `make setup`, using an empty build cache and no network.
-It installs the wheel into an isolated environment with locked dependencies and
-copies the development command outside the checkout. Concrete IDs, volume references,
-endpoint and UID/GID are supplied as recorded inputs. The caller asserts it
+It populates an isolated environment directly from the project lock with
+third-party runtime dependencies only, excluding workspace packages and development
+tools, then installs the wheel with `--no-deps`. No registry-index resolution is
+needed. It copies the development command outside the checkout. Concrete IDs,
+volume references, endpoint and UID/GID are supplied as recorded inputs. The caller asserts it
 imports the wheel's renderer. Its complete parsed jobs match the frozen outputs
 with zero masked, normalized or omitted fields; saved receipt digests cover the
 final jobs and repeated rendering preserves them.
@@ -65,7 +67,7 @@ After `make setup`, as described in
 [README](../../README.md#render-a-nomad-worker-job), run:
 
 ```sh
-UV_CACHE_DIR=/tmp/harness-uv-cache bash docs/phase3/SLICE17_EVIDENCE.sh
+bash docs/phase3/SLICE17_EVIDENCE.sh
 ```
 
 The script runs the public renderer, architecture and wheel-backed caller tests
@@ -73,12 +75,12 @@ with warnings treated as errors. It reuses these tests rather than implementing
 a second acceptance suite. Captured output:
 
 ```text
-..............................................Case A: wheel-backed development command matched the complete frozen job; zero masked fields.
+....................................................Case A: wheel-backed development command matched the complete frozen job; zero masked fields.
 .Case B: wheel-backed development command matched the complete frozen job; zero masked fields.
 .Case C: wheel-backed development command matched the complete frozen job; zero masked fields.
 .....Standalone wheel: five worker configurations matched; checkout, database, network, subprocess and login reads unavailable.
 .....
-58 passed in 39.15s
+64 passed in 36.25s
 ```
 
 ## Repository verification
@@ -86,10 +88,12 @@ a second acceptance suite. Captured output:
 All checks passed after the final production and caller changes:
 
 ```sh
-UV_CACHE_DIR=/tmp/harness-uv-cache make check
+proof_dir=/tmp/harness-slice17-setup-proof-o5nnsewh
+UV_CACHE_DIR="$proof_dir/cache" UV_PROJECT_ENVIRONMENT="$proof_dir/project-env" UV_OFFLINE=1 make check
 UV_CACHE_DIR=/tmp/harness-uv-cache UV_TOOL_DIR=/tmp/harness-uv-tools \
   uv tool run --offline ty check packages/harness_api/src packages/harness_operator/src packages/harness_mcp/src
-UV_CACHE_DIR=/tmp/harness-uv-cache PYTHONWARNINGS=error make test
+UV_CACHE_DIR="$proof_dir/cache" UV_PROJECT_ENVIRONMENT="$proof_dir/project-env" \
+  UV_OFFLINE=1 PYTHONWARNINGS=error make test
 ```
 
 Lint and formatting output:
@@ -110,7 +114,7 @@ All checks passed!
 Full offline test suite result, with warnings treated as errors:
 
 ```text
-================ 396 passed, 14 deselected in 224.26s (0:03:44) ================
+================ 402 passed, 14 deselected in 216.91s (0:03:36) ================
 ```
 
 The 14 deselected cases are signed-in/live and Nomad tests. `make test-live`
@@ -132,9 +136,60 @@ invalid/zero ports and whitespace in URLs with a predictable ValueError.
 Regression tests reproduced the failures before the fixes. The caller resolves
 its endpoint once for both the job and receipt.
 
-The review also reproduced the wheel test's hidden dependence on a warmed
-build-backend cache. `uv-build` is now a locked development dependency matching
-the declared build requirements. The test builds via PEP 517 with that installed
-backend and a new empty cache, so normal setup suffices. Golden jobs and their
-baseline provenance were unchanged. No new mocks or rendering abstraction were
+The declared PEP 517 build backend is a locked development dependency.
+The wheel builds with that installed backend and a new empty build cache. Runtime
+dependencies are now populated directly from the project lock, rather than
+resolved by name through registry-index cache entries. Golden jobs and their
+baseline provenance remain unchanged. No new mocks or rendering abstraction were
 introduced.
+
+## Volume, attempt-ID and setup regressions
+
+Runtime bindings now reject an identical workspace and runtime volume reference
+before producing a job. Resolving different volume names to separate host paths
+remains runtime preparation's responsibility; rendering performs no host lookup.
+
+The renderer and WorkAPI preparation/read operations share the original domain
+attempt-ID validator: 1–128 ASCII URL-safe characters starting with a letter or
+digit. New regressions cover the reported two-word ID, overlong IDs, an invalid
+leading character and valid punctuation/128-character boundaries. The identical
+volume test and all three new invalid-ID cases failed before the fixes.
+
+The wheel fixture now uses `uv sync --locked --no-default-groups
+--no-install-workspace` into its separate environment, then installs the local
+API wheel with `uv pip install --no-deps`. Runtime packages come from the lock's
+artifact references instead of a package-name lookup. Neither editable workspace
+packages nor development tools are installed in the wheel environment.
+
+Ordinary setup was verified in a newly created project environment and empty
+cache, without any dependency-warming command. After setup, the evidence script
+ran with `UV_OFFLINE=1` and passed all 64 tests. Reproduce with:
+
+```sh
+proof_dir=$(mktemp -d)
+UV_CACHE_DIR="$proof_dir/cache" UV_PROJECT_ENVIRONMENT="$proof_dir/project-env" make setup
+UV_CACHE_DIR="$proof_dir/cache" UV_PROJECT_ENVIRONMENT="$proof_dir/project-env" UV_OFFLINE=1 \
+  bash docs/phase3/SLICE17_EVIDENCE.sh
+```
+
+The actual proof used `/tmp/harness-slice17-setup-proof-o5nnsewh`. Ordinary setup
+installed 48 locked packages. It printed the existing uv 0.12.5 fast-build
+warning about the declared uv-build 0.9 range; acceptance builds force the
+declared PEP 517 backend and pass. The fixture still builds using a separate
+empty build cache, and standalone rendering still blocks network/runtime access.
+
+With that same setup cache, an offline probe of the previous name-based
+httpx installation reproduced the reported failure:
+
+```text
+Using Python 3.14.7 environment at: /tmp/harness-slice17-setup-proof-o5nnsewh/old-resolver-probe
+  × No solution found when resolving dependencies:
+  ╰─▶ Because httpx was not found in the cache and you require httpx==0.28.1,
+      we can conclude that your requirements are unsatisfiable.
+
+hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+```
+
+The lock-based fixture passed using that cache, without resolving an index or
+warming it separately. Existing frozen A/B/C comparisons and all five standalone
+wheel configurations continue to pass.

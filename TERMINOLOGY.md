@@ -93,9 +93,12 @@ Historical progress applies the selected revision’s criteria to the evidence a
 ## Worker handoffs
 
 `NomadWorkerAttempt` is rendering input, not a new database attempt record. It
-holds an attempt ID and optional explicit worker/model/effort selection.
+holds an attempt ID, validated by the same rule as work preparation, and optional
+explicit worker/model/effort selection.
 `NomadWorkerRuntimeBinding` holds the prepared image, job identity, task user,
-volume references, MCP endpoint and provider delivery configuration.
+distinct workspace/runtime volume references, MCP endpoint and provider delivery
+configuration. Resolving distinct references to disjoint host directories belongs
+to runtime preparation.
 `render_nomad_worker_job` renders these into a fresh job envelope using its
 packaged Jinja template. It reads no database or secrets and grants no resource
 access. Provider credential identity is resolved by the trusted runtime before

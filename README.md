@@ -56,6 +56,11 @@ accounts staged at the same file path need not change the job. Changing file
 delivery to a Nomad Variable changes the bootstrap and template; changing the
 variable path changes the template reference.
 
+Attempt IDs use the same rule as `WorkAPI`: 1–128 ASCII letters, digits, dots,
+underscores or hyphens, starting with a letter or digit. Workspace and runtime
+volume references must differ. Runtime preparation must also ensure that distinct
+references resolve to separate host directories.
+
 MCP endpoints require HTTP(S), a host and a valid nonzero port when supplied,
 with no embedded credentials or whitespace. Worker rendering rejects an
 explicitly empty `--mcp-url`; omission retains the development command's loopback default.
@@ -77,10 +82,12 @@ no normalized or masked fields. A separate standalone wheel check blocks reads
 of the checkout and runtime services. This proves preservation of established
 Phase 2 rendering for fresh inputs, not new live worker execution.
 
-The wheel acceptance check uses cached locked dependencies and the declared
-PEP 517 build backend, installed as a locked development dependency by `make setup`.
-It builds offline with that backend and an empty build cache, then installs
-the wheel offline in a separate environment. No manual cache priming is needed.
+The wheel acceptance check uses the declared PEP 517 build backend, installed as
+a locked development dependency by `make setup`. It builds offline with that
+backend and an empty build cache. It populates a separate environment directly
+from `uv.lock`, excluding workspace packages and development tools, then installs
+the API wheel with `--no-deps`. This avoids registry-index resolution in the
+offline test; ordinary setup caches the locked runtime artifacts it needs.
 
 ## Local Nomad workloads
 

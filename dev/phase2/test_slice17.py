@@ -57,39 +57,35 @@ def installed_renderer(tmp_path_factory):
         env=os.environ | {"UV_CACHE_DIR": str(directory / "empty-build-cache")},
     )
     (wheel,) = dist.glob("*.whl")
-    constraints = directory / "constraints.txt"
+    environment = directory / "installed"
+    # Install third-party runtime dependencies directly from the project lock.
+    # No workspace packages or development tools enter the wheel environment.
     execute(
         [
             "uv",
-            "export",
+            "sync",
             "--locked",
+            "--offline",
             "--all-packages",
-            "--no-emit-workspace",
-            "--no-hashes",
-            "--output-file",
-            constraints,
+            "--no-default-groups",
+            "--no-install-workspace",
+            "--python",
+            sys.executable,
         ],
         cwd=ROOT,
-    )
-    environment = directory / "installed"
-    execute(
-        ["uv", "venv", "--offline", "--python", sys.executable, environment],
-        cwd=directory,
+        env=os.environ | {"UV_PROJECT_ENVIRONMENT": str(environment)},
     )
     python = environment / "bin/python"
-    # httpx belongs to the development command, not the production renderer.
     execute(
         [
             "uv",
             "pip",
             "install",
             "--offline",
+            "--no-deps",
             "--python",
             python,
-            "--constraint",
-            constraints,
             wheel,
-            "httpx",
         ],
         cwd=directory,
     )

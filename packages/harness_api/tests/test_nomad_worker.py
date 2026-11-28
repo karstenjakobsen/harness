@@ -109,6 +109,17 @@ def test_credential_identity_is_resolved_before_rendering_and_delivery_is_observ
     assert "owner-credential" not in str(file_job)
 
 
+def test_workspace_and_runtime_volumes_must_differ(binding):
+    with pytest.raises(ValueError, match="different"):
+        replace(binding, runtime_volume=binding.workspace_volume)
+
+
+@pytest.mark.parametrize("attempt_id", ["A9._-", "a" * 128])
+def test_valid_attempt_id_boundaries_are_preserved(attempt, binding, attempt_id):
+    job = render_nomad_worker_job(replace(attempt, attempt_id=attempt_id), binding)
+    assert task(job)["Env"]["HARNESS_WORKER_ATTEMPT_ID"] == attempt_id
+
+
 @pytest.mark.parametrize("worker", [None, "codex", "kiro"])
 def test_launch_selection_preserves_worker_environment(worker, binding):
     selection = (
@@ -187,6 +198,9 @@ def test_attempt_changes_are_reflected(attempt, binding, field, value, environme
         {"effort": ""},
         {"model": "not a model"},
         {"attempt_id": "bad\x00id"},
+        {"attempt_id": "two words"},
+        {"attempt_id": "a" * 129},
+        {"attempt_id": "_invalid-start"},
     ],
 )
 def test_invalid_attempt_selection_is_rejected(attempt, changes):

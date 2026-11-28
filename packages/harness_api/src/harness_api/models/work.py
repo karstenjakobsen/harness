@@ -182,7 +182,8 @@ def _workspace_input(
     return WorkspaceInput(source_path=source_path, base_sha=base_sha)
 
 
-def _attempt_id(value: str) -> str:
+def validate_attempt_id(value: str) -> str:
+    """Require the workspace's canonical work-attempt identifier."""
     if not isinstance(value, str) or not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value
     ):
@@ -348,7 +349,7 @@ class WorkAPI(WorkspaceDatabase):
     def _attempt(self, db: sqlite3.Connection, attempt_id: str) -> WorkAttempt:
         row = db.execute(
             ATTEMPT_SELECT + " AND attempt.attempt_key = :id",
-            {"owner": ADMIN_USER_ID, "id": _attempt_id(attempt_id)},
+            {"owner": ADMIN_USER_ID, "id": validate_attempt_id(attempt_id)},
         ).fetchone()
         if row is None:
             raise WorkNotFoundError("Work attempt was not found.")
@@ -697,7 +698,7 @@ class WorkAPI(WorkspaceDatabase):
             ]
 
     def create_attempt(self, attempt_id: str, work_item_id: int) -> WorkAttempt:
-        attempt_id = _attempt_id(attempt_id)
+        attempt_id = validate_attempt_id(attempt_id)
         with self._write() as db:
             item = self._item(db, work_item_id)
             row = db.execute(
