@@ -176,11 +176,15 @@ for the FastAPI contracts and [identity and attribution](TERMINOLOGY.md#identity
 | `SkillAPI`, `read_skill_catalog` | Committed catalog import, exact revision reads and their provenance. |
 | `WorkAPI` | Immutable work items, delegated creation, attempts, scratch bindings, credential grants, worker calls and saved artifacts. |
 | `NomadWorkerAttempt`, `NomadWorkerRuntimeBinding`, `render_nomad_worker_job` | Pure worker job rendering from explicit selection and prepared bindings; no database, credential lookup or dispatch. [Inputs](docs/worker-handoff.md#render-a-nomad-worker-job) |
+| `NomadBackend.start_worker(attempt, runtime_binding)` | Submit the complete rendered worker job with the allocation guard; return the binding's job ID for `inspect`/`stop`. [Submission contract](docs/worker-handoff.md#submit-a-prepared-worker-job) |
 | `WorkloadSpec`, `NomadBackend.start/inspect/stop` | Submit and observe the separate digest-pinned workload contract on a caller-selected cluster. [Local Nomad](docs/local-nomad.md) |
 
-Rendering a worker job and submitting a `WorkloadSpec` are separate supported
-capabilities. There is no `launch_attempt` operation or operator delegation MCP
-tool yet. Owner CLI work commands retain their current contracts.
+The renderer remains pure. Trusted Python worker submission now connects it to
+Nomad; generic `WorkloadSpec` submission retains its existing contract. The trusted
+caller assigns one cluster and job ID per attempt and reuses both after a timeout
+or lost reply. `stop` refuses jobs without recognized Harness bookkeeping.
+There is no `launch_attempt` operation or operator delegation MCP tool yet. Owner
+CLI work commands retain their current contracts.
 
 ## MCP tools
 

@@ -52,8 +52,10 @@ Return to the repository root before running the checks below.
 - [Engineering guidance](AGENTS.md) and [historical evidence](docs/README.md).
 
 `render_nomad_worker_job` returns an inspectable worker job without executing it.
-`NomadBackend` submits its separate `WorkloadSpec` contract. These capabilities
-are not connected by a supported worker launch operation yet.
+A trusted Python caller can submit prepared worker resources through
+`NomadBackend.start_worker(attempt, runtime_binding)` and use its returned job ID
+with `inspect` and `stop`. Generic `start(run_id, WorkloadSpec)` remains available.
+There is no operator launch tool or automatic resource/credential provisioning.
 
 ## Verification
 

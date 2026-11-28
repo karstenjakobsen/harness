@@ -70,3 +70,26 @@ the original `allocation_id` when identifiable and exposes additional IDs in
 `replacement_allocation_ids`. Inspect and stop remain available for older jobs.
 A start retry against a job registered before the prestart check raises
 `WorkloadConflictError`. Capture outcomes before Nomad collects their records.
+
+## Prepared worker submission
+
+`NomadBackend.start_worker(attempt, runtime_binding)` submits the public renderer's
+worker job plus the same original-allocation guard used by generic workloads.
+The binding's job ID is returned unchanged and works with `inspect` and `stop`.
+The trusted caller assigns one cluster and job ID per attempt and reuses both
+after a timeout or lost reply. See the [complete contract](worker-handoff.md#submit-a-prepared-worker-job)
+for fingerprints, resource preparation and retention limits.
+
+Both registration paths share create-only registration and recovery. Generic
+`start(run_id, spec)` retains its previous hashed handles and fingerprint format.
+Before stopping a job, the backend requires recognized Harness bookkeeping
+consistent with that ID; a valid name alone does not establish ownership.
+
+The `nomad` package tests include a new deterministic fixture image that exercises
+worker submission, volume mounts, concurrent starts and stop with zero model or
+MCP sessions. Run `docs/phase3/SLICE19_EVIDENCE.sh` from a disposable checkout after
+ordinary setup, with `HARNESS_SLICE19_DISPOSABLE=1`. The script builds the fixture,
+checks `assert-down` and reserved ports before startup, and enables teardown only
+for its own attempted startup. It reports relocated-cluster acceptance separately
+from fixture-worker submission. An existing developer cluster remains running;
+a failed preflight never triggers teardown.

@@ -77,6 +77,19 @@ An observation’s reported date may be at most the UTC calendar date when Harne
 
 Historical progress applies the selected revision’s criteria to the evidence available at read time and returns the goal’s current lifecycle status. A completion with a confirmation or reference keeps its original `statement_evidence_id` and the additional citations in `evidence_ids`. A delegated completion stores `recorded_by_operator_id`, `completion_grant_id`, `rationale` and the exact cited IDs in `evidence_ids`.
 
+A **worker job handle** is the unchanged prepared runtime binding's job ID on
+one selected Nomad cluster. The trusted caller keeps that cluster/job binding
+stable for each attempt across uncertain replies. It is distinct from the
+attempt's workspace database ID and from a generic execution run's hashed handle.
+The adapter does not persist or enforce the attempt-to-cluster binding.
+
+A **worker job fingerprint** covers its complete desired rendered configuration,
+original-allocation guard and scheduler bookkeeping version, excluding the
+fingerprint itself. Credential delivery references participate; secret bytes do
+not. An identical retained-job retry retrieves the job; conflicting inputs do
+not authorize replacement. Recognized Harness bookkeeping is required before
+stop. These scheduler facts grant no domain authority and change no goal state.
+
 ## Worker handoffs
 
 `NomadWorkerAttempt` is rendering input, not a new database attempt record. It

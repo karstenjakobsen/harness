@@ -9,6 +9,12 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from .execution import ExecutionState, WorkloadSpec, WorkloadStatus
+from .models.work import validate_attempt_id
+from .nomad_worker import (
+    NomadWorkerAttempt,
+    NomadWorkerRuntimeBinding,
+    render_nomad_worker_job,
+)
 
 
 def _allocation_guard() -> dict:
@@ -37,7 +43,7 @@ fi
 
 
 class WorkloadConflictError(ValueError):
-    """A retained job already uses this run ID with another specification."""
+    """A retained job has different specifications or unrecognized ownership."""
 
 
 class StartOutcomeUnknown(RuntimeError):
@@ -70,9 +76,39 @@ class NomadBackend:
 
     @staticmethod
     def _job_path(handle: str) -> str:
-        if not re.fullmatch(r"harness-[0-9a-f]{64}", handle):
+        # These unreserved characters cannot introduce a path, query or fragment.
+        # Legacy hashed handles remain valid alongside caller-assigned worker IDs.
+        if not isinstance(handle, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_.-]*", handle
+        ):
             raise ValueError("Invalid Nomad workload handle.")
         return f"job/{handle}"
+
+    def start_worker(
+        self, attempt: NomadWorkerAttempt, runtime_binding: NomadWorkerRuntimeBinding
+    ) -> str:
+        """Submit prepared resources; the trusted caller retains cluster/job identity.
+
+        This grants no domain authority and provisions no resources. Retry the
+        same attempt and binding on this cluster after an uncertain reply.
+        Recovery requires the job to remain retained by Nomad.
+        """
+        self._job_path(runtime_binding.job_id)
+        request = render_nomad_worker_job(attempt, runtime_binding)
+        job = request["Job"]
+        job["TaskGroups"][0]["Tasks"].insert(0, _allocation_guard())
+        meta = {
+            "harness_worker_attempt_id": attempt.attempt_id,
+            "harness_worker_job_id": runtime_binding.job_id,
+            "harness_execution_version": "worker-1",
+        }
+        job["Meta"] = meta
+        # Hash the effective contract and its version before adding the hash
+        # itself. No server defaults or credential bytes are read.
+        meta["harness_spec_sha256"] = hashlib.sha256(
+            json.dumps(job, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        return self._register(request)
 
     def start(self, run_id: str, spec: WorkloadSpec) -> str:
         if not isinstance(run_id, str) or not run_id.strip():
@@ -120,10 +156,14 @@ class NomadBackend:
                 }
             ],
         }
+        return self._register({"Job": job, "EnforceIndex": True, "JobModifyIndex": 0})
+
+    def _register(self, request: dict) -> str:
+        job = request["Job"]
+        handle = job["ID"]
+        path = self._job_path(handle)
         try:
-            self._request(
-                "POST", "jobs", {"Job": job, "EnforceIndex": True, "JobModifyIndex": 0}
-            )
+            self._request("POST", "jobs", request)
             return handle
         except HTTPError as error:
             # Nomad reports a failed create-only check as an HTTP error.
@@ -142,13 +182,15 @@ class NomadBackend:
             cause = str(error)
 
         try:
-            existing = self._request("GET", self._job_path(handle))
+            existing = self._request("GET", path)
         except (OSError, HTTPException, ValueError) as error:
+            if isinstance(error, HTTPError):
+                error.close()
             raise StartOutcomeUnknown(
                 f"Could not confirm registration of {handle} at {self.address} ({cause}). "
-                "Retry with the same run ID and spec."
+                "Retry with the same run ID and spec, or the original worker attempt and runtime binding."
             ) from error
-        if existing.get("Meta") != meta:
+        if existing.get("ID") != handle or existing.get("Meta") != job["Meta"]:
             raise WorkloadConflictError(
                 f"Job {handle} already exists with different metadata."
             )
@@ -212,5 +254,35 @@ class NomadBackend:
 
     def stop(self, handle: str) -> None:
         path = self._job_path(handle)
-        if not self._request("GET", path)["Stop"]:
+        job = self._request("GET", path)
+        if not self._owns_job(handle, job):
+            raise WorkloadConflictError(
+                f"Job {handle} has unrecognized Harness bookkeeping; refusing to stop it."
+            )
+        if not job["Stop"]:
             self._request("DELETE", f"{path}?purge=false")
+
+    @staticmethod
+    def _owns_job(handle: str, job: dict) -> bool:
+        meta = job.get("Meta")
+        if job.get("ID") != handle or not isinstance(meta, dict):
+            return False
+        fingerprint = meta.get("harness_spec_sha256")
+        if not isinstance(fingerprint, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", fingerprint
+        ):
+            return False
+        version = meta.get("harness_execution_version")
+        if version == "worker-1":
+            try:
+                validate_attempt_id(meta.get("harness_worker_attempt_id"))
+            except ValueError:
+                return False
+            return meta.get("harness_worker_job_id") == handle
+        run_id = meta.get("harness_run_id")
+        return (
+            version in (None, "1", "2")
+            and isinstance(run_id, str)
+            and bool(run_id.strip())
+            and handle == "harness-" + hashlib.sha256(run_id.encode()).hexdigest()
+        )

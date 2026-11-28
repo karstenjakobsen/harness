@@ -63,17 +63,72 @@ MCP endpoints require HTTP(S), a host and a valid nonzero port when supplied,
 with no embedded credentials or whitespace. Host-dependent bindings are explicit;
 the renderer does not select a default endpoint.
 
-The renderer omits experiment metadata and probe flags. Its brief and skill hints
-stay in Harness and are fetched through MCP. `NomadBackend.start/inspect/stop`
-accepts the separate `WorkloadSpec` contract; connecting rendered worker jobs to
-that backend is future work. No supported worker launch command currently joins
-preparation, rendering and submission.
+The renderer omits experiment metadata and probe flags. The brief and skill hints
+stay in Harness and are fetched through MCP. Trusted Python submission is available
+through `NomadBackend.start_worker`; generic `start(run_id, WorkloadSpec)` is
+unchanged. There is no operator launch tool that prepares resources and decides
+when an attempt should run.
 
 The package tests cover rendering behavior. One installed-wheel test loads the
 packaged Jinja outside the checkout, with database, network, subprocess and
 credential reads unavailable. Ordinary `make setup` prepares its locked build
 backend and runtime dependency artifacts; the isolated wheel environment is
 populated directly from `uv.lock` and contains no editable workspace packages.
+
+## Submit a prepared worker job
+
+After the trusted caller has prepared and authorized resources, use the exported
+API types and selected cluster:
+
+```python
+from harness_api import NomadBackend
+
+backend = NomadBackend("http://127.0.0.1:14646")
+handle = backend.start_worker(attempt, runtime_binding)
+status = backend.inspect(handle)
+backend.stop(handle)
+```
+
+`attempt` is a `NomadWorkerAttempt`; `runtime_binding` is a
+`NomadWorkerRuntimeBinding` as described above. The backend performs no resource,
+repository, credential or model discovery, opens no workspace database and grants
+no domain authority. The caller supplies already-prepared volume references,
+private bootstrap files and any Nomad Variable delivery. Work-item, attempt/grant
+persistence and the decision to launch remain outside the scheduler adapter.
+
+**The trusted caller assigns one cluster and job ID per attempt and reuses both
+after a timeout or lost reply.** The returned handle equals
+`runtime_binding.job_id`, unchanged. Supported IDs start with an ASCII letter or
+digit and contain only ASCII letters/digits, dots, underscores or hyphens;
+invalid IDs fail before registration. Using the same attempt ID with a different
+job ID or cluster can start another worker. Persisting that binding belongs to a
+future domain launch operation.
+
+Submission retains the renderer's task and adds the original-allocation prestart
+guard plus scheduler metadata. Worker bookkeeping records the attempt ID, job ID,
+`harness_execution_version: worker-1` and `harness_spec_sha256`. The fingerprint
+covers the complete desired job, guard and version using canonical JSON, excluding
+only its own field. It reads no credential contents. Two owner credentials staged
+at the same file reference can produce identical jobs; changing delivery, a
+variable path, model, mounts or other effective configuration changes identity.
+These scheduler records are not new Harness domain audit events.
+
+Registration is create-only. An identical request retrieves the retained job
+without restarting it, including after completion or stop. A changed request,
+foreign job or incompatible bookkeeping raises `WorkloadConflictError` and leaves
+the retained job untouched. If the reply is interrupted, the backend checks the
+same job ID. `StartOutcomeUnknown` means it could not confirm the outcome: retry
+the original attempt/binding against the same cluster, rather than changing the
+job ID. No automatic execution retry or fallback cluster is used. Recovery is
+limited to retained Nomad records; there is no durable execution ledger or
+exactly-once guarantee after purge/garbage collection.
+
+`inspect` reports the original allocation's `workload` outcome. Guard-task or
+replacement exit codes cannot establish success. Lost or replacement allocations
+remain uncertain. `stop` uses the fetched job's recognized Harness bookkeeping
+before any delete request, rejecting foreign jobs with `WorkloadConflictError`.
+It supports recognized legacy generic Harness jobs as well as worker jobs and is
+repeatable; stopping does not purge retained scheduler records.
 
 ## Delegate a work item through Python
 
