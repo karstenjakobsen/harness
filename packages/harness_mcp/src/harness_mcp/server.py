@@ -21,6 +21,7 @@ from harness_api import (
     DATABASE_PATH,
     OPERATOR_WRITE_TOOLS,
     AssessmentType,
+    AttemptPreparation,
     CallReference,
     DecisionReference,
     DelegatedCompletion,
@@ -193,6 +194,9 @@ class HarnessServer(FastMCP):
                     if tool in ("launch_attempt", "inspect_attempt_execution")
                     and isinstance(arguments.get("attempt_id"), str)
                     else None,
+                    target_work_item_id=_positive_id(arguments.get("work_item_id"))
+                    if tool == "prepare_attempt"
+                    else None,
                     target_artifact_id=_positive_id(arguments.get("artifact_id"))
                     if tool == "read_work_artifact"
                     else None,
@@ -222,6 +226,12 @@ class HarnessServer(FastMCP):
                 if tool in WORK_READ_TOOLS:
                     api.finish_tool_call(
                         call, "returned", returned_work_read=result.structuredContent
+                    )
+                elif tool == "prepare_attempt":
+                    api.finish_tool_call(
+                        call,
+                        "returned",
+                        returned_preparation_id=result.structuredContent["attempt_id"],
                     )
                 elif tool == "launch_attempt":
                     api.finish_tool_call(
@@ -470,6 +480,40 @@ def create_server(
             expected_revision,
             brief,
             workspace_input,
+            retry_key,
+            call=server.audited_invocation().call,
+        )
+
+    configured_worker = (
+        work.configured_worker()
+        if run_id is not None and "prepare_attempt" in api.get_run_write_tools(run_id)
+        else None
+    )
+    preparation_description = (
+        "Prepare a saved work item with empty workspace input. Find it with get_goal_work. "
+        "Reuse the retry key after interruption. Pass the ready ID to launch_attempt."
+    )
+    if configured_worker is not None:
+        preparation_description += (
+            f" This workspace is configured for worker={configured_worker}."
+        )
+
+    @server.tool(
+        description=preparation_description,
+        annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True),
+    )
+    def prepare_attempt(
+        work_item_id: PositiveInteger,
+        worker: Literal["codex", "kiro"],
+        model: str,
+        effort: str,
+        retry_key: str,
+    ) -> AttemptPreparation:
+        return work.prepare_attempt(
+            work_item_id,
+            worker,
+            model,
+            effort,
             retry_key,
             call=server.audited_invocation().call,
         )

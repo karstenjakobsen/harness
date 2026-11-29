@@ -23,6 +23,7 @@ type HarnessTool = Literal[
     "create_subgoal",
     "revise_goal",
     "delegate_work",
+    "prepare_attempt",
     "launch_attempt",
     "get_goal_work",
     "inspect_attempt_execution",
@@ -44,6 +45,7 @@ OPERATOR_WRITE_TOOLS: tuple[HarnessTool, ...] = (
     "create_goal",
     "create_subgoal",
     "revise_goal",
+    "prepare_attempt",
     "launch_attempt",
     "delegate_work",
 )
@@ -107,6 +109,8 @@ class CallReadReference(CallReference):
     target_artifact_id: NotRequired[int | None]
     resolved_artifact_id: NotRequired[int | None]
     launch: NotRequired[dict | None]
+    target_work_item_id: NotRequired[int | None]
+    prepared_attempt_id: NotRequired[str | None]
     target_attempt_id: NotRequired[str | None]
     resolved_attempt_id: NotRequired[str | None]
     launch_grant_id: NotRequired[int | None]
@@ -249,6 +253,8 @@ def work_result_reference(call: CallReadReference) -> dict:
         key: call[key]
         for key in (
             "work_read",
+            "target_work_item_id",
+            "prepared_attempt_id",
             "target_artifact_id",
             "resolved_artifact_id",
             "committed_work_item_id",
@@ -407,6 +413,14 @@ def run_calls(
                 in ("get_goal_work", "inspect_attempt_execution", "read_work_artifact")
                 else {}
             ),
+            **(
+                {
+                    "target_work_item_id": row["target_work_item_id"],
+                    "prepared_attempt_id": row["prepared_attempt_key"],
+                }
+                if row["tool"] == "prepare_attempt"
+                else {}
+            ),
             target_goal_id=row["target_goal_id"],
             target_revision=row["target_revision"],
             target_run_id=row["target_run_id"],
@@ -447,6 +461,7 @@ def run_calls(
                 "read_skill",
                 "delegate_work",
                 "launch_attempt",
+                "prepare_attempt",
                 "get_goal_work",
                 "inspect_attempt_execution",
                 "read_work_artifact",
@@ -460,7 +475,7 @@ def run_calls(
             """
             SELECT call.*, resolved.attempt_key AS resolved_attempt_key, link.goal_id AS revision_goal_id, link.revision AS saved_revision,
                    link.kind AS revision_kind, work.work_item_id, work.kind AS work_item_kind,
-                   run.launch_grant_id, launched.result AS launch_result,
+                   run.launch_grant_id, launched.result AS launch_result, prepared.attempt_key AS prepared_attempt_key,
                    original.run_id AS origin_run, original.sequence AS origin_sequence, original.outcome AS launch_outcome,
                    original.grant_id AS origin_grant, original.admitted_at,
                    original.finalized_at AS launch_finalized, coalesce(origin_run.standing_operator_id, origin_grant.operator_id) AS launch_operator,
@@ -469,6 +484,8 @@ def run_calls(
             LEFT JOIN run_call_work_items AS work USING (run_id, sequence)
             JOIN operator_runs AS run ON run.id = call.run_id
             LEFT JOIN work_attempts AS resolved ON resolved.id = call.resolved_attempt_id
+            LEFT JOIN run_call_preparations AS preparation USING (run_id, sequence)
+            LEFT JOIN work_attempts AS prepared ON prepared.id = preparation.attempt_id
             LEFT JOIN run_call_launches AS launched USING (run_id, sequence)
             LEFT JOIN attempt_launches AS original ON original.attempt_id = launched.attempt_id
             LEFT JOIN operator_runs AS origin_run ON origin_run.id = original.run_id
@@ -492,6 +509,10 @@ def related_calls(
         """
         WITH related(run_id, sequence) AS (
             SELECT run_id, sequence FROM run_calls WHERE resolved_goal_id = :goal_id
+            UNION
+            SELECT call.run_id, call.sequence FROM run_calls AS call
+            JOIN work_items AS item ON item.id = call.target_work_item_id
+            WHERE item.goal_id = :goal_id AND item.owner_user_id = :owner
             UNION
             SELECT run_id, sequence FROM run_call_work_reads WHERE goal_id = :goal_id
             UNION

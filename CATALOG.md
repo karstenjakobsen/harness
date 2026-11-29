@@ -78,20 +78,19 @@ attempt and exact grant.
 | Operator reads | `list_goals`, `get_goal_tree`, `get_goal_progress`, `list_skills`, `read_skill` |
 | Recorded work review | `get_goal_work(goal_id)`, `inspect_attempt_execution(attempt_id)`, `read_work_artifact(artifact_id)`. Owner-visible reads requiring a recorded run, available in advisory sessions without write grants. Audit identifies exact saved artifacts; review makes no domain writes. |
 | Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
-| Named registration | All operator tools above and below. Completion still needs citations and the current revision; launch still needs trusted preparation. Active registration is rechecked on writes. |
+| Named registration | All operator tools above and below. Includes `prepare_attempt(work_item_id, worker, model, effort, retry_key)` for empty workspace input on the configured runtime. Active registration is rechecked on writes. |
 | Scoped definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target. A planning grant exposes `create_goal` and `create_subgoal` under goals that grant saved. |
 | Scoped delegation grants | `delegate_work(goal_id, expected_revision, brief, workspace_input, retry_key)`; recorded run and exact active delegation grant for that goal and current revision. Saves a brief without preparing an attempt. |
 | Scoped launch grants | `launch_attempt(attempt_id)`; recorded run, exact active attempt grant and current goal revision. |
 | Scoped completion grants | `complete_goal`; exact subgoal, current revision, citations and rationale. |
 | Worker | `get_work_brief`, `list_skills`, `read_skill`, `submit_work_result`; credential-bound attempt authority. |
 
-Delegation and launch are separate steps. `delegate_work` only saves a brief;
-preparing an attempt requires a trusted caller. `launch_attempt` takes a prepared
-attempt under standing registration or an exact launch grant. It requires an
-explicit workspace, a recorded run and trusted runtime configuration (supplied at
-startup via `--launch-config`); advisory and unrecorded invocation is denied
-before any scheduler request. Launch admission prevents a second dispatch after
-collection or a lost reply.
+`delegate_work` saves a brief. A named operator can use `prepare_attempt` to
+stage it with the workspace runtime and obtain an attempt ID. `launch_attempt`
+takes only that ID and requires a recorded named run or exact scoped launch
+grant. It uses saved ready inputs or trusted startup inputs supplied via
+`--launch-config`. Launch admission prevents a second dispatch after a lost reply
+or collection. [Runtime setup](docs/worker-handoff.md#prepare-and-launch-through-a-named-operator)
 
 ## Public Python and HTTP interfaces
 
@@ -105,6 +104,7 @@ the FastAPI contracts and [identity and attribution](TERMINOLOGY.md#identity-and
 | `GoalAPI` | Goals/revisions, observations, assessments, decisions, grants, operator runs and call history. |
 | `SkillAPI`, `read_skill_catalog` | Committed catalog import, exact revision reads and their provenance. |
 | `WorkAPI` | Immutable work items, delegated creation, attempts, scratch bindings, credential grants, worker calls and saved artifacts. |
+| `WorkAPI.prepare_attempt` | Reserve, provision and record a ready attempt using the selected workspace runtime and a recorded named operator call. |
 | `WorkAPI.grant_launch/withdraw_launch_grant/launch_attempt/get_attempt_launch` | Owner-managed launch authority, recorded-call admission with trusted `PreparedLaunch` inputs, and durable original outcome lookup. Replay never registers another job. [Launch walkthrough](docs/worker-handoff.md#launch-through-a-recorded-operator-session) |
 | `WorkAPI.get_goal_work/review_attempt_execution/read_work_artifact` | Discover original briefs and exact deliveries by goal, inspect one attempt and read saved UTF-8 content after cleanup. [Review walkthrough](docs/worker-handoff.md#review-a-saved-delivery-from-its-goal) |
 | `WorkAPI.bind_attempt_execution/inspect_attempt_execution` | Save an attempt's intended Nomad cluster/job before submission and inspect that destination after reopening the workspace. [Caller walkthrough](docs/worker-handoff.md#save-the-destination-before-submitting) |

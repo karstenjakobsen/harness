@@ -97,7 +97,8 @@ at read time and reports the current lifecycle status.
 | Term | Meaning in Harness |
 | --- | --- |
 | Work item | An immutable assignment for a goal revision, with an operator, brief, skill pins and workspace input. A changed brief creates a new item. |
-| Work attempt | A prepared execution of a work item, identified by a caller-selected string within the workspace. An intentional execution retry uses a fresh attempt ID. |
+| Work attempt | One intended execution of a work item, identified by a string within the workspace. Operator preparation reserves the ID before provisioning. An intentional execution retry uses a fresh attempt ID. |
+| Attempt preparation | A named operator’s reservation and readiness record for one work attempt. It links the calls that reserved it and marked its runtime ready. |
 | Work delegation grant | An owner's permission for an operator to save work items for one exact goal. It is distinct from an assignment and other grants. |
 | Attempt grant | Authority bound to one attempt and worker credential. Withdrawal or replacement invalidates the old credential. |
 | Workspace input | An empty directory or an isolated checkout at a recorded base SHA. The trusted launcher prepares and binds the scratch directory. |

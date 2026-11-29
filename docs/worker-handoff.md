@@ -1,7 +1,7 @@
 # Worker handoff
 
-A trusted caller prepares a work attempt, saves its Nomad destination, submits
-it, and later finds that execution by attempt ID. The worker reads its assignment
+A named operator can prepare and launch a saved work item using an owner-configured
+Nomad runtime. Trusted Python callers can still prepare an attempt directly. The worker reads its assignment
 and submits a file; reviewing that file and completing the goal remain separate
 owner/operator decisions. Run `make setup` before using the public Python API.
 
@@ -23,10 +23,9 @@ prerequisites and the destructive effect of cluster teardown.
 ## Current CLI boundary
 
 The operator CLI exposes `register`, `ask` and `call`. A named operator can save
-a work brief with `delegate_work` and launch an already-prepared attempt through
-MCP, including `call`. Preparing an attempt from a saved work item remains a
-trusted public Python operation. Owner grants, scratch, credentials
-and artifact export use `WorkAPI`. Worker MCP keeps a separate HTTP endpoint and
+a work brief with `delegate_work`, stage it with `prepare_attempt`, and launch
+it with `launch_attempt` through MCP, including `call`. The owner sets up the
+runtime once. Owner grants and artifact export use `WorkAPI`. Worker MCP keeps a separate HTTP endpoint and
 its exact attempt credential; operator registration never substitutes for it.
 
 ## Delegate a work brief through MCP
@@ -68,6 +67,69 @@ with `get_run` to inspect who committed it. Replays record retrieval without
 replacing that reference. A lost reply followed by a goal edit rejects the stale
 write retry, but these reads retain the original brief, revision and committing
 call. Recorded reads append audit history and contact no scheduler.
+
+## Prepare and launch through a named operator
+
+Use a fresh Harness workspace for this schema. On the Linux host that shares
+paths with the selected Nomad client, configure `.harness/worker-runtime.json`
+in that workspace:
+
+```json
+{
+  "nomad_address": "http://127.0.0.1:14646",
+  "node_id": "<full Nomad client ID>",
+  "worker": "codex",
+  "image": "<worker repository>@sha256:<64 lowercase hex characters>",
+  "user": "1000:1000",
+  "mcp_url": "http://127.0.0.1:8080/mcp",
+  "auth": "auth-json",
+  "provider_file": "/absolute/private/codex/auth.json",
+  "scratch_root": "/absolute/scratch",
+  "runtime_root": "/absolute/private/worker-runtime"
+}
+```
+
+Create the two disjoint roots and allow their host paths on that client. Use
+private roots controlled by the runtime owner. Set the task UID:GID so the
+operator process can assign it to the staged files and directories, typically
+its own UID and primary GID. Choose the worker that matches the pinned image.
+Use `auth-json` for a Codex saved-login file or `api-key` for a private file
+containing the worker's API key. Kiro requires `api-key`. Run the separate
+[worker MCP endpoint](#submit-the-prepared-worker) for this workspace
+at a URL reachable from that client. The runtime uses dynamic host volumes in
+Nomad's default namespace. [Nomad host volume API](https://developer.hashicorp.com/nomad/api-docs/volumes#register-dynamic-host-volume)
+
+After delegating an empty-input brief, register the operator that will launch it
+and use the returned work item ID:
+
+```sh
+operator register builder
+operator call --operator builder prepare_attempt --json \
+  '{"work_item_id":1,"worker":"codex","model":"gpt-5.4","effort":"medium","retry_key":"hello-attempt"}'
+operator call --operator builder launch_attempt --json '{"attempt_id":"RETURNED_ATTEMPT_ID"}'
+```
+
+With the same runtime in place, a named `operator ask` or named Kiro stdio
+session can also handle “Launch the work we just delegated for goal 1.”
+`prepare_attempt` requires an active named registration, an open goal at the
+brief's revision and empty workspace input. Existing scoped sessions cannot
+prepare. Preparation reserves one attempt before staging resources. It saves a
+ready record only after the writable scratch and read-only private volume both
+match on the configured client. Launch reads that record in a fresh process.
+Owner-prepared attempts still use the existing `--launch-config` option.
+
+After interrupted preparation, the same active registration can rerun the
+request with the same key, input and runtime. It reuses the attempt and staged
+credential, verifies each existing volume by name, node, path and access mode,
+and finishes any missing step. A mismatch blocks readiness. Incomplete attempts
+cannot launch. Use a new key for a deliberate new attempt. The runtime retains
+resources for authorized resumption and leaves teardown to the owner.
+
+From the goal ID, `get_goal_work` returns the brief's committing call, the
+attempt's reservation and ready calls, and any original launch fact. Use
+`get_run` to see which registered operator made each call. Preparation creates
+no scheduler job, and a confirmed launch reports scheduler acceptance. Review
+worker placement and delivery separately.
 
 ## Prepare an attempt
 

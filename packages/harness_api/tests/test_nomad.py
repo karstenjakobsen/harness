@@ -28,6 +28,8 @@ def cluster():
     allocations = []
     state = {
         "reads": [],
+        "volumes": {},
+        "volume_registrations": [],
         "deletes": [],
         "get_status": None,
         "post_status": None,
@@ -67,6 +69,22 @@ def cluster():
             # Drop the first response after accepting registration.
             self.close_connection = True
 
+        def do_PUT(self):
+            assert self.path == "/v1/volume/host/register"
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            volume = body["Volume"]
+            state["volume_registrations"].append(volume)
+            if any(v["Name"] == volume["Name"] for v in state["volumes"].values()):
+                self.reply(409, "volume already registered")
+                return
+            volume_id = f"volume-{len(state['volumes']) + 1}"
+            saved = volume | {"ID": volume_id, "State": "ready"}
+            state["volumes"][volume_id] = saved
+            if state.pop("lose_volume_reply", False):
+                self.close_connection = True
+                return
+            self.reply(200, {"Volume": saved})
+
         def do_GET(self):
             state["reads"].append(self.path)
             if callback := state.get("on_read"):
@@ -80,7 +98,18 @@ def cluster():
                 self.reply(state["get_status"], "unavailable")
                 return
             path = self.path.removeprefix("/v1/")
-            if path.startswith("allocation/"):
+            if path == "volumes?type=host":
+                self.reply(
+                    200,
+                    [
+                        {"ID": v["ID"], "Name": v["Name"]}
+                        for v in state["volumes"].values()
+                    ],
+                )
+            elif path.startswith("volume/host/"):
+                volume = state["volumes"].get(path.removeprefix("volume/host/"))
+                self.reply(200 if volume else 404, volume)
+            elif path.startswith("allocation/"):
                 if state.get("allocation_status"):
                     self.reply(state["allocation_status"], "allocation unavailable")
                     return

@@ -40,6 +40,15 @@ class AttemptLaunch(TypedDict):
     finalized_at: str | None
 
 
+class AttemptPreparation(TypedDict):
+    attempt_id: str
+    work_item_id: int
+    operator_id: int
+    originating_call: CallReference
+    ready_at: str | None
+    ready_call: CallReference | None
+
+
 class LaunchResult(TypedDict):
     launch: AttemptLaunch
     inspection: dict | None
@@ -135,10 +144,13 @@ class PreparedLaunch:
                 raise ValueError(
                     "Stage the runtime credential and provider delivery files before launch."
                 )
+            runtime_fields = asdict(runtime)
+            if runtime.node_id is None:
+                runtime_fields.pop("node_id")
             snapshot.update(
                 nomad_address=binding["nomad_address"],
                 selection=asdict(selection),
-                runtime=asdict(runtime),
+                runtime=runtime_fields,
                 workspace_path=str(scratch.resolve()),
                 runtime_path=str(private.resolve()),
             )

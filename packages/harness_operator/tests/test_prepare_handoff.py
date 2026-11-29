@@ -1,0 +1,392 @@
+"""Installed operator CLI and signed-in preparation-to-launch acceptance."""
+
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sysconfig
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from launch_support import stdio_session
+from test_planning_live import tool_results
+
+from harness_api import (
+    DATABASE_PATH,
+    GoalAPI,
+    UserAPI,
+    WorkAPI,
+    WorkAuthorizationError,
+    WorkNotFoundError,
+    WorkspaceStorageError,
+    WorkValidationError,
+)
+from harness_mcp.startup import operator_mcp_arguments
+
+pytest_plugins = ("test_nomad",)
+QUESTION = "Launch the work we just delegated for goal 1."
+
+
+@pytest.fixture
+def handoff(tmp_path, cluster):
+    backend, _, _, _, _ = cluster
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    executable = Path(sysconfig.get_path("scripts")) / "operator"
+
+    def cli(*args, succeeds=True):
+        result = subprocess.run(
+            [executable, args[0], "--workspace", workspace, *args[1:]],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=300,
+            stdin=subprocess.DEVNULL,
+        )
+        assert (result.returncode == 0) == succeeds, result.stderr
+        if succeeds:
+            return result.stdout
+        assert not result.stdout and "Traceback" not in result.stderr
+        return result.stderr
+
+    def call(tool, arguments, operator="builder", *, succeeds=True):
+        output = cli(
+            "call",
+            "--operator",
+            operator,
+            tool,
+            "--json",
+            json.dumps(arguments),
+            succeeds=succeeds,
+        )
+        return json.loads(output) if succeeds else output
+
+    planner = json.loads(cli("register", "planner"))
+    builder = json.loads(cli("register", "builder"))
+    goal = call(
+        "create_goal", {"title": "Write hello.py", "retry_key": "hello"}, "planner"
+    )
+    item = call(
+        "delegate_work",
+        {
+            "goal_id": goal["goal_id"],
+            "expected_revision": goal["revision"],
+            "brief": "Write hello.py to print Hello, world! and submit the file.",
+            "workspace_input": {"source_path": None, "base_sha": None},
+            "retry_key": "brief",
+        },
+        "planner",
+    )
+
+    scratch = tmp_path / "scratch"
+    private = tmp_path / "runtime"
+    scratch.mkdir()
+    private.mkdir(mode=0o700)
+    source = tmp_path / "saved-auth.json"
+    source.write_text('{"test":"private-provider-material"}')
+    source.chmod(0o600)
+    config = {
+        "nomad_address": backend.address,
+        "node_id": "fixture-client",
+        "worker": "codex",
+        "image": "fixture@sha256:" + "a" * 64,
+        "user": f"{os.getuid()}:{os.getgid()}",
+        "mcp_url": "http://127.0.0.1:1/mcp",
+        "auth": "auth-json",
+        "provider_file": str(source),
+        "scratch_root": str(scratch),
+        "runtime_root": str(private),
+    }
+    path = (workspace / DATABASE_PATH).with_name("worker-runtime.json")
+    path.write_text(json.dumps(config))
+    return workspace, cli, call, item, planner, builder, config, path
+
+
+def test_prepare_resume_and_launch_from_fresh_processes(handoff, cluster):
+    workspace, cli, call, item, planner, builder, config, path = handoff
+    backend, jobs, submissions, _, state = cluster
+    arguments = {
+        "work_item_id": item["id"],
+        "worker": "codex",
+        "model": "gpt-5.4",
+        "effort": "medium",
+        "retry_key": "launch-hello",
+    }
+    tools = json.loads(cli("call", "--operator", "builder", "--list"))["tools"]
+    tool = next(t for t in tools if t["name"] == "prepare_attempt")
+    assert tool["inputSchema"]["additionalProperties"] is False
+    assert "configured for worker=codex" in tool["description"]
+    assert "does not support" in call(
+        "prepare_attempt", arguments | {"worker": "kiro"}, succeeds=False
+    )
+    assert call("get_goal_work", {"goal_id": 1})["items"][0]["attempts"] == []
+
+    state["lose_volume_reply"] = True
+    assert "interrupted" in call("prepare_attempt", arguments, succeeds=False)
+    [incomplete] = call("get_goal_work", {"goal_id": 1})["items"][0]["attempts"]
+    attempt_id = incomplete["id"]
+    launch_arguments = {"attempt_id": attempt_id}
+    assert incomplete["preparation"]["ready_at"] is None
+    assert "not finished" in call("launch_attempt", launch_arguments, succeeds=False)
+    assert not submissions and len(state["volume_registrations"]) == 1
+
+    credential = Path(config["runtime_root"]) / attempt_id / "credential"
+    original_token = credential.read_text()
+    assert credential.stat().st_mode & 0o777 == 0o600
+    path.write_text(json.dumps(config | {"nomad_address": "http://127.0.0.1:1"}))
+    assert "destination differs" in call("prepare_attempt", arguments, succeeds=False)
+    path.write_text(json.dumps(config | {"nomad_address": backend.address}))
+    volume = next(iter(state["volumes"].values()))
+    for key, bad_value in (
+        ("NodeID", "another-client"),
+        ("HostPath", "/another/path"),
+        (
+            "RequestedCapabilities",
+            [
+                {
+                    "AttachmentMode": "file-system",
+                    "AccessMode": "single-node-reader-only",
+                }
+            ],
+        ),
+    ):
+        original = volume[key]
+        volume[key] = bad_value
+        assert "does not match" in call("prepare_attempt", arguments, succeeds=False)
+        volume[key] = original
+    assert len(state["volume_registrations"]) == 1 and not submissions
+
+    with ThreadPoolExecutor(2) as pool:
+        first, second = pool.map(lambda _: call("prepare_attempt", arguments), range(2))
+    assert first == second and first["attempt_id"] == attempt_id and first["ready_at"]
+    assert first["originating_call"] == incomplete["preparation"]["originating_call"]
+    assert first["ready_call"] != first["originating_call"]
+    assert (
+        credential.read_text() == original_token
+        and len(state["volume_registrations"]) == 2
+    )
+    assert {v["NodeID"] for v in state["volumes"].values()} == {"fixture-client"}
+    assert {v["HostPath"] for v in state["volumes"].values()} == {
+        str(Path(config["scratch_root"]) / attempt_id),
+        str(credential.parent),
+    }
+    assert not submissions and not state["deletes"]
+    assert "different preparation" in call(
+        "prepare_attempt", arguments | {"effort": "high"}, succeeds=False
+    )
+    assert (
+        WorkAPI(workspace / DATABASE_PATH).resolve_attempt(original_token)["id"]
+        == attempt_id
+    )
+
+    launched = call("launch_attempt", launch_arguments)
+    replay = call("launch_attempt", launch_arguments)
+    assert launched["launch"]["outcome"] == "confirmed"
+    assert replay["launch"] == launched["launch"] and replay["recovered"]
+    assert len(submissions) == len(jobs) == 1
+    group = jobs[attempt_id]["TaskGroups"][0]
+    assert group["Constraints"] == [
+        {"LTarget": "${node.unique.id}", "Operand": "=", "RTarget": "fixture-client"}
+    ]
+    [reviewed_item] = call("get_goal_work", {"goal_id": 1})["items"]
+    [attempt] = reviewed_item["attempts"]
+    assert reviewed_item["id"] == item["id"] and attempt["id"] == attempt_id
+    for tool, reference, operator in (
+        ("delegate_work", reviewed_item["committing_call"], planner),
+        ("prepare_attempt", attempt["preparation"]["ready_call"], builder),
+        ("launch_attempt", attempt["launch"]["originating_call"], builder),
+    ):
+        audit = call("get_run", {"run_id": reference["run_id"]})
+        (record,) = [
+            entry
+            for entry in audit["calls"]
+            if entry["sequence"] == reference["sequence"]
+        ]
+        assert record["tool"] == tool and record["outcome"] == "returned"
+        assert audit["operator_id"] == operator["id"]
+        assert original_token not in json.dumps(
+            audit
+        ) and "private-provider-material" not in json.dumps(audit)
+    assert GoalAPI(workspace / DATABASE_PATH).get_goal(1)["status"] == "draft"
+    print(
+        "Cold fixture: one brief, one attempt, two verified volumes, one job submission and three attributable decisions."
+    )
+
+
+def test_prepare_denied_from_scoped_advisory_and_revoked_named_sessions(
+    handoff, cluster
+):
+    workspace, _, _, item, planner, _, _, _ = handoff
+    db = workspace / DATABASE_PATH
+    goals, work = GoalAPI(db), WorkAPI(db)
+    grant = work.grant_delegation(1, planner["id"])
+    scoped = goals.start_run(delegation_grant_id=grant["id"])
+    advisory = goals.start_run()
+    named = goals.start_run(operator_name="planner")
+    arguments = {
+        "work_item_id": item["id"],
+        "worker": "codex",
+        "model": "gpt-5.4",
+        "effort": "medium",
+        "retry_key": "denied",
+    }
+
+    async def check():
+        for run in (scoped, advisory, named):
+            args = operator_mcp_arguments(workspace=workspace, run_id=run["id"])
+            async with stdio_session(args) as session:
+                if run == named:
+                    from harness_api import OperatorAPI
+
+                    assert "prepare_attempt" in {
+                        t.name for t in (await session.list_tools()).tools
+                    }
+                    operators = OperatorAPI(db)
+                    operators.unregister_operator(planner["id"])
+                    operators.register_operator("planner")
+                assert "prepare_attempt" not in {
+                    t.name for t in (await session.list_tools()).tools
+                }
+                assert (await session.call_tool("prepare_attempt", arguments)).isError
+                if run == scoped:
+                    work.withdraw_delegation(grant["id"])
+                    work.grant_delegation(1, planner["id"])
+                    assert (
+                        await session.call_tool("prepare_attempt", arguments)
+                    ).isError
+            for record in goals.get_run(run["id"])["calls"]:
+                assert (
+                    record["outcome"] == "denied"
+                    and record["prepared_attempt_id"] is None
+                )
+
+    asyncio.run(check())
+    assert not work.list_attempts(item["id"])
+    assert not cluster[4]["volume_registrations"] and not cluster[2]
+
+
+def test_preparation_validates_before_provisioning_and_rolls_back_readiness(
+    handoff, cluster
+):
+    workspace, _, _, item, planner, _, config, _ = handoff
+    db = workspace / DATABASE_PATH
+    goals, work = GoalAPI(db), WorkAPI(db)
+    run = goals.start_run(operator_name="builder")
+    repository_item = work.create_work_item(
+        1,
+        1,
+        planner["id"],
+        "Repository input",
+        source_path=workspace,
+        base_sha="a" * 40,
+    )
+
+    def prepare(work_item_id, *, target=None, key="retry"):
+        call = goals.start_tool_call(
+            run["id"],
+            "prepare_attempt",
+            target_work_item_id=target if target is not None else work_item_id,
+        )
+        return work.prepare_attempt(
+            work_item_id, "codex", "gpt-5.4", "medium", key, call=call
+        )
+
+    with pytest.raises(WorkAuthorizationError, match="matching call"):
+        prepare(item["id"], target=repository_item["id"])
+    with pytest.raises(WorkNotFoundError):
+        prepare(12345)
+    foreign = UserAPI(db).create_user("other-owner")
+    foreign_goal = goals.create_goal("Foreign goal")
+    foreign_item = work.create_work_item(
+        foreign_goal["id"], 1, planner["id"], "Foreign brief"
+    )
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute(
+            "UPDATE goals SET owner_user_id = ? WHERE id = ?",
+            (foreign["id"], foreign_goal["id"]),
+        )
+    with pytest.raises(WorkNotFoundError):
+        prepare(foreign_item["id"])
+    with pytest.raises(
+        WorkValidationError, match="Repository workspace input is unsupported"
+    ):
+        prepare(repository_item["id"])
+    assert not list(Path(config["scratch_root"]).iterdir())
+    assert not cluster[4]["volume_registrations"]
+
+    # Fail inside readiness after credential activation would otherwise commit.
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute(
+            """CREATE TRIGGER fail_ready BEFORE UPDATE ON attempt_preparations
+               BEGIN SELECT RAISE(ABORT, 'test rollback'); END"""
+        )
+    with pytest.raises(WorkspaceStorageError):
+        prepare(item["id"])
+    [attempt] = WorkAPI(db).list_attempts(item["id"])
+    assert attempt["grant_id"] is None
+    credential = Path(config["runtime_root"]) / attempt["id"] / "credential"
+    token = credential.read_text()
+    assert len(cluster[4]["volume_registrations"]) == 2
+
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("DROP TRIGGER fail_ready")
+    resumed = prepare(item["id"])
+    assert resumed["attempt_id"] == attempt["id"]
+    assert resumed["originating_call"] != resumed["ready_call"]
+    assert (
+        credential.read_text() == token
+        and WorkAPI(db).resolve_attempt(token)["id"] == attempt["id"]
+    )
+    second = prepare(item["id"], key="deliberate-second")
+    assert second["attempt_id"] != attempt["id"]
+    assert len(list(Path(config["scratch_root"]).iterdir())) == 2
+    assert len(cluster[4]["volume_registrations"]) == 4
+
+    goals.complete_goal(1, 1, confirmation="The owner completed this goal.")
+    with pytest.raises(WorkAuthorizationError, match="no longer open"):
+        prepare(item["id"])
+    goals.update_goal(1, title="A new revision")
+    with pytest.raises(WorkAuthorizationError, match="stale goal revision"):
+        prepare(item["id"])
+    assert len(work.list_attempts(item["id"])) == 2 and not cluster[2]
+
+
+@pytest.mark.live
+def test_named_ask_prepares_and_launches_existing_brief(handoff, cluster, tmp_path):
+    workspace, cli, _, item, _, builder, _, _ = handoff
+    trace = tmp_path / "prepare-launch.jsonl"
+    reply = cli("ask", "--operator", "builder", "--trace-file", trace, QUESTION)
+    [(prepare_arguments, prepared)] = tool_results(trace, "prepare_attempt")
+    [(launch_arguments, launched)] = tool_results(trace, "launch_attempt")
+    assert prepare_arguments["work_item_id"] == item["id"]
+    assert launch_arguments == {"attempt_id": prepared["attempt_id"]}
+    assert prepared["ready_at"] and prepared["operator_id"] == builder["id"]
+    assert launched["launch"]["outcome"] == "confirmed"
+    assert launched["launch"] == WorkAPI(workspace / DATABASE_PATH).get_attempt_launch(
+        prepared["attempt_id"]
+    )
+    assert len(cluster[2]) == 1 and len(cluster[4]["volume_registrations"]) == 2
+    assert re.search(
+        r"\b(?:accepted|acceptance|confirmed|confirmation|submitted|registered|launched|queued|dispatched)\b",
+        reply,
+        re.IGNORECASE,
+    ), reply
+    assert not re.search(
+        r"\b(?:worker (?:has )?completed|goal (?:is )?complete[d]?)\b",
+        reply,
+        re.IGNORECASE,
+    ), reply
+    assert not re.search(
+        r"\b(?:launch|submission) (?:was |is )?(?:rejected|unconfirmed|failed)\b",
+        reply,
+        re.IGNORECASE,
+    ), reply
+    assert GoalAPI(workspace / DATABASE_PATH).get_goal(1)["status"] == "draft"
+    print(
+        f"Signed-in request: {QUESTION}\n{reply.strip()}\nFixture confirmed one scheduler submission."
+    )

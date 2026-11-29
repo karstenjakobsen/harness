@@ -42,8 +42,8 @@ Malformed arguments and MCP errors produce nonzero exits and stderr diagnostics.
 Tool discovery is authoritative; adding an MCP tool requires no CLI adapter change.
 
 Named sessions can save goals and draft children, revise goals, complete goals
-using existing observations and a rationale, delegate work briefs, and launch a
-prepared attempt.
+using existing observations and a rationale, delegate work briefs, and prepare
+and launch worker attempts.
 These use standing registration authority and retain null grant IDs. Creation
 retry keys belong to the numeric registration across its runs: reuse the same
 key and inputs after uncertain delivery, and use a new key for another goal.
@@ -63,10 +63,11 @@ can select an operator by name. The owner can revoke it with
 later writes from open sessions, including retries. Discovery hides those writes.
 A new registration with the same name never restores an old session's authority.
 
-Use `--launch-config PATH` with named `ask` or `call` to supply trusted prepared
-inputs at startup. `launch_attempt` takes only `attempt_id`.
-[Worker handoff](worker-handoff.md#launch-through-a-recorded-operator-session)
-describes preparation and the separate worker endpoint.
+For a saved brief with empty workspace input, a named operator can use
+`prepare_attempt` and pass its returned ID to `launch_attempt`. With the
+workspace runtime configured once, the owner can ask to launch work by goal ID.
+For manually prepared attempts, use `--launch-config PATH` at startup.
+[Worker runtime setup and the launch workflow](worker-handoff.md#prepare-and-launch-through-a-named-operator)
 
 ## Saved goals and evidence
 

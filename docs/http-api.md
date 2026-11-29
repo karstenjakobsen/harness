@@ -157,6 +157,10 @@ operator's history read over HTTP.
 Test teardown removes the workspace and its database even if an assertion fails.
 
 
+A recorded `prepare_attempt` call exposes `target_work_item_id` and its linked
+`prepared_attempt_id` once reserved. Goal work discovery references the attempt’s
+reservation and readiness calls.
+
 Recorded launch runs also expose nullable `launch_grant_id`. A `launch_attempt`
 call retains `target_attempt_id`, owner-visible `resolved_attempt_id`, the exact
 session launch grant and `launch` result. The latter separates the original

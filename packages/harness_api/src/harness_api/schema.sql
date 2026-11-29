@@ -173,9 +173,10 @@ CREATE TABLE run_calls (
     sequence INTEGER NOT NULL CHECK (sequence > 0),
     tool TEXT NOT NULL CHECK (tool IN (
         'list_goals', 'get_goal_tree', 'get_goal_progress', 'complete_goal', 'create_goal', 'create_subgoal', 'revise_goal',
-        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'launch_attempt', 'get_goal_work', 'inspect_attempt_execution', 'read_work_artifact'
+        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'prepare_attempt', 'launch_attempt', 'get_goal_work', 'inspect_attempt_execution', 'read_work_artifact'
     )),
     -- Requested IDs can be invalid or belong to a different owner.
+    target_work_item_id INTEGER CHECK (target_work_item_id IS NULL OR (target_work_item_id > 0 AND tool = 'prepare_attempt')),
     target_artifact_id INTEGER CHECK (target_artifact_id IS NULL OR (target_artifact_id > 0 AND tool = 'read_work_artifact')),
     resolved_artifact_id INTEGER REFERENCES work_artifacts(id),
     resolved_attempt_id INTEGER REFERENCES work_attempts(id),
@@ -359,6 +360,49 @@ CREATE TABLE work_attempts (
 ) STRICT;
 
 CREATE INDEX attempts_by_work_item ON work_attempts(work_item_id, created_at, id);
+
+CREATE TABLE attempt_preparations (
+    attempt_id INTEGER PRIMARY KEY REFERENCES work_attempts(id),
+    operator_id INTEGER NOT NULL REFERENCES operators(id),
+    retry_key TEXT NOT NULL,
+    configuration TEXT NOT NULL CHECK (json_type(configuration) = 'object'),
+    prepared TEXT NOT NULL CHECK (json_type(prepared) = 'object'),
+    run_id INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    ready_at TEXT,
+    ready_run_id INTEGER,
+    ready_sequence INTEGER,
+    CHECK ((ready_at IS NULL) = (ready_run_id IS NULL) AND (ready_at IS NULL) = (ready_sequence IS NULL)),
+    FOREIGN KEY (ready_run_id, ready_sequence) REFERENCES run_calls(run_id, sequence),
+    UNIQUE (operator_id, retry_key),
+    UNIQUE (run_id, sequence),
+    FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)
+) STRICT;
+
+CREATE TRIGGER retain_attempt_preparation BEFORE DELETE ON attempt_preparations
+BEGIN SELECT RAISE(ABORT, 'retain attempt preparation'); END;
+
+CREATE TRIGGER immutable_attempt_preparation BEFORE UPDATE ON attempt_preparations
+WHEN OLD.ready_at IS NOT NULL OR NEW.ready_at IS NULL
+    OR NEW.attempt_id IS NOT OLD.attempt_id OR NEW.operator_id IS NOT OLD.operator_id
+    OR NEW.retry_key IS NOT OLD.retry_key OR NEW.configuration IS NOT OLD.configuration
+    OR NEW.prepared IS NOT OLD.prepared OR NEW.run_id IS NOT OLD.run_id
+    OR NEW.sequence IS NOT OLD.sequence
+BEGIN SELECT RAISE(ABORT, 'immutable attempt preparation'); END;
+
+CREATE TABLE run_call_preparations (
+    run_id INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    attempt_id INTEGER NOT NULL REFERENCES attempt_preparations(attempt_id),
+    PRIMARY KEY (run_id, sequence),
+    FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)
+) STRICT, WITHOUT ROWID;
+
+CREATE TRIGGER immutable_preparation_call BEFORE UPDATE ON run_call_preparations
+BEGIN SELECT RAISE(ABORT, 'immutable preparation call'); END;
+
+CREATE TRIGGER retain_preparation_call BEFORE DELETE ON run_call_preparations
+BEGIN SELECT RAISE(ABORT, 'retain preparation call'); END;
 
 CREATE TABLE work_attempt_executions (
     attempt_id INTEGER PRIMARY KEY REFERENCES work_attempts(id),

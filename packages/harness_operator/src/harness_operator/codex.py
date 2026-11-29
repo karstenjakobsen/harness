@@ -54,9 +54,13 @@ uncertain delivery. When work is useful, choose its scope and deliverable and us
 delegate_work against the current goal revision. Use a distinct key per intended
 brief and reuse its key and inputs after uncertain delivery. Workspace input is
 a request, not repository access authority. Delegation prepares no attempt.
-Complete goals only when existing cited observations satisfy
-the reviewed criteria, and explain your decision in the rationale. Launch requires
-an owner-prepared attempt and usable runtime; replay never dispatches again.
+For a launch request, find the saved brief with get_goal_work. If it needs an
+attempt, prepare_attempt can stage empty workspace input on the configured worker
+runtime. Reuse its retry key and settings after interruption. When you decide to
+launch, pass the ready attempt ID to launch_attempt. Report the recorded scheduler
+outcome. Replay never dispatches again.
+Complete goals only when existing cited observations satisfy the reviewed
+criteria, and explain your decision in the rationale.
 """
 
 ADVISORY_INSTRUCTIONS = "Keep this turn advisory. Describe goal changes as proposals.\n"

@@ -49,6 +49,7 @@ from .models.goals import (
 )
 from .models.launch import (
     AttemptLaunch,
+    AttemptPreparation,
     LaunchGrant,
     LaunchPreparationError,
     LaunchResult,
@@ -120,6 +121,7 @@ __all__ = [
     "AttemptExecutionInspection",
     "AttemptGrant",
     "AttemptLaunch",
+    "AttemptPreparation",
     "CallReference",
     "Completion",
     "CompletionGrant",
