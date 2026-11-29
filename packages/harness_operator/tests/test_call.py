@@ -269,6 +269,30 @@ def test_delegate_and_second_operator_recovers_commit_from_goal(
         "workspace_input": {"source_path": None, "base_sha": None},
         "retry_key": "report",
     }
+    denied = invoke(
+        "call",
+        *options,
+        "--operator",
+        "planner",
+        "delegate_work",
+        "--json",
+        json.dumps(
+            {**arguments, "workspace_input": json.dumps(arguments["workspace_input"])}
+        ),
+        success=False,
+    )
+    assert "workspace_input must be a JSON object" in denied.stderr
+    api = GoalAPI(workspace / DATABASE_PATH)
+    with closing(sqlite3.connect(workspace / DATABASE_PATH)) as db:
+        denied_run = db.execute(
+            "SELECT run_id FROM run_calls WHERE tool = 'delegate_work'"
+        ).fetchone()[0]
+    rejected = api.get_run(denied_run)["calls"][0]
+    assert rejected["outcome"] == "denied"
+    assert (
+        rejected["committed_work_item_id"] is rejected["retrieved_work_item_id"] is None
+    )
+    assert WorkAPI(workspace / DATABASE_PATH).list_work_items(goal["goal_id"]) == []
     item = call("planner", "delegate_work", arguments)
     assert item["brief"] == arguments["brief"]
     assert item["goal_id"] == goal["goal_id"] and item["goal_revision"] == 1

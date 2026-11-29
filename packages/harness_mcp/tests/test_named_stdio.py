@@ -352,6 +352,7 @@ async def test_delegation_advisory_and_malformed_inputs_are_denied(tmp_path):
             {"workspace_input": {"source_path": None}},
             {"workspace_input": {"source_path": "relative", "base_sha": "a" * 40}},
             {"workspace_input": {"source_path": None, "base_sha": "a" * 40}},
+            {"workspace_input": '{"source_path":null,"base_sha":null}'},
         ):
             assert (
                 await session.call_tool("delegate_work", {**arguments, **changes})
@@ -366,3 +367,13 @@ async def test_delegation_advisory_and_malformed_inputs_are_denied(tmp_path):
             )
     assert work.list_work_items(goal["id"]) == []
     assert_no_grants(tmp_path)
+    async with workspace_client(
+        tmp_path, "--workspace", str(tmp_path), "--operator", "planner"
+    ) as session:
+        corrected = await session.call_tool("delegate_work", arguments)
+        assert not corrected.isError, corrected.content
+        item = corrected.structuredContent
+    assert work.list_work_items(goal["id"]) == [item]
+    saved = api.get_run(item["committing_call"]["run_id"])["calls"][0]
+    assert saved["committed_work_item_id"] == item["id"]
+    assert saved["retrieved_work_item_id"] is None

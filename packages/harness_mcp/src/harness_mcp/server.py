@@ -299,6 +299,11 @@ class HarnessServer(FastMCP):
                     raise ToolError(
                         f"Unexpected {name} fields: {', '.join(sorted(extras))}"
                     )
+                # FastMCP decodes JSON strings before validating typed arguments.
+                if name == "delegate_work" and not isinstance(
+                    arguments.get("workspace_input"), dict
+                ):
+                    raise ToolError("workspace_input must be a JSON object.")
             return await super().call_tool(name, arguments)
         except ToolError as error:
             invocation = self._invocation.get()

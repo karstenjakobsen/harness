@@ -80,8 +80,9 @@ or lost reply. `stop` refuses jobs without recognized Harness bookkeeping.
 Recorded operator MCP exposes `launch_attempt(attempt_id)` for a prepared
 attempt under standing registration or an exact launch grant. It requires an explicit workspace, recorded
 run and trusted runtime configuration; advisory and unrecorded invocation is
-denied before any scheduler request. There is no operator work-delegation MCP
-tool yet. Launch admission prevents a second dispatch after collection or a lost
+denied before any scheduler request. Operators can save a work brief through
+`delegate_work`; preparing an attempt still requires a trusted caller.
+Launch admission prevents a second dispatch after collection or a lost
 reply, while raw backend submission retains its separate trusted-caller contract.
 
 ## MCP tools
@@ -98,6 +99,7 @@ attempt and exact grant.
 | Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
 | Named registration | All existing operator tools, with completion citations/current revision and trusted preparation still required for launch; active registration rechecked on writes |
 | Scoped definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target. A planning grant exposes `create_goal` and `create_subgoal` under goals that grant saved |
+| Scoped delegation grants | `delegate_work(goal_id, expected_revision, brief, workspace_input, retry_key)`; recorded run, exact active delegation grant for that goal and current revision; saves a brief without preparing an attempt |
 | Scoped launch grants | `launch_attempt(attempt_id)`; recorded run, exact active attempt grant and current goal revision; trusted prepared inputs supplied at startup |
 | Scoped completion grants | `complete_goal`; exact subgoal, current revision, citations and rationale |
 | Worker | `get_work_brief`, `list_skills`, `read_skill`, `submit_work_result`; credential-bound attempt authority |

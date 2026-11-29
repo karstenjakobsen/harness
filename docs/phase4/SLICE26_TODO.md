@@ -198,3 +198,30 @@ migration or rewriting of older databases was added. Attempt preparation,
 repository access authorization and execution remain trusted runtime work.
 No real worker/Nomad or Kiro UI acceptance was run, and no developer cluster
 resources were created or changed. Existing evidence remains unchanged.
+
+
+## Review follow-up — 2026-11-29
+
+Fixed FastMCP accepting a JSON string where the published `workspace_input`
+schema requires an object. The existing MCP boundary checks the raw value before
+FastMCP can decode it. Extended malformed-input and installed-CLI acceptance:
+the encoded string is denied, creates no work item or item audit links, and the
+same retry key remains available for a corrected object that commits fresh work.
+Both regressions failed before the fix and passed afterward.
+
+Removed the catalog's stale claim that delegation has no MCP tool, documented
+that saving a brief is supported while attempt preparation requires a trusted
+caller, and added the scoped delegation grant to the MCP inventory.
+
+Verification: `make check` passed; `make test` passed with **567 passed,
+20 deselected**; both focused regressions passed with warnings as errors.
+The signed-in full run passed nine checks and failed one existing attribution
+check because its reply omitted revision 1 despite correct saved records. That
+exact check passed on an unchanged rerun, so all ten applicable checks passed
+across those runs. No matcher or prompt was changed. Real worker/Nomad and Kiro
+UI checks were not run.
+
+The supplemental [review script](SLICE26_REVIEW_EVIDENCE.sh) and
+[review capture](SLICE26_REVIEW_EVIDENCE.md) record candidate hashes, complete
+cold output, the initial live failure and the unchanged passing rerun. Original
+evidence remains unchanged. This fix adds no schema change.
