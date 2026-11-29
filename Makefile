@@ -1,31 +1,42 @@
 UV ?= uv
 WORKER_IMAGE ?= harness-worker:slice10
+NOMAD_ADDR ?= http://127.0.0.1:14646
+RUN = $(UV) run --locked
+PYTEST = $(RUN) --all-packages pytest
+DEV_DB = .harness/goals.sqlite3
 
-.PHONY: setup api check format test test-live test-live-extended worker-image nomad-server nomad-agent nomad-up nomad-down test-nomad
+.PHONY: setup api check format reset-db test test-live test-live-extended test-nomad \
+	worker-image nomad-server nomad-agent nomad-up nomad-down
 
 setup:
 	$(UV) sync --locked --all-packages
 
 api:
-	$(UV) run --locked --package harness-api uvicorn harness_api.app:app --host 127.0.0.1 --port 8000
+	$(RUN) --package harness-api uvicorn harness_api.app:app --host 127.0.0.1 --port 8000
 
 check:
-	$(UV) run --locked ruff check .
-	$(UV) run --locked ruff format --check .
+	$(RUN) ruff check .
+	$(RUN) ruff format --check .
 
 format:
-	$(UV) run --locked ruff format .
+	$(RUN) ruff format .
+
+reset-db:
+	rm -f $(DEV_DB) $(DEV_DB)-wal $(DEV_DB)-shm $(DEV_DB)-journal
 
 test:
-	$(UV) run --locked --all-packages pytest -m "not live and not nomad"
+	$(PYTEST) -m "not live and not nomad"
+
+test-live:
+	$(PYTEST) -s -m "live and not nomad"
+
+test-live-extended: test-live
+
+test-nomad: nomad-up
+	HARNESS_NOMAD_ADDR=$(NOMAD_ADDR) $(PYTEST) -q -s -m nomad
 
 worker-image:
 	docker build --provenance=false --tag $(WORKER_IMAGE) --file workers/Dockerfile .
-
-test-live:
-	$(UV) run --locked --all-packages pytest -s -m "live and not nomad"
-
-test-live-extended: test-live
 
 nomad-server:
 	infra/nomad/cluster.sh server
@@ -37,6 +48,3 @@ nomad-up: nomad-agent
 
 nomad-down:
 	infra/nomad/cluster.sh down
-
-test-nomad: nomad-up
-	HARNESS_NOMAD_ADDR=http://127.0.0.1:14646 $(UV) run --locked --all-packages pytest -q -s -m nomad

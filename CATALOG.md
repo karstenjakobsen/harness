@@ -111,6 +111,7 @@ attempt and exact grant.
 | `make setup` | Install locked workspace/development dependencies, including wheel-test preparation. |
 | `make api` | Run FastAPI on `127.0.0.1:8000`. |
 | `make check`, `make format` | Check lint/formatting, or apply formatting. |
+| `make reset-db` | Delete the dev database `.harness/goals.sqlite3`; the next start recreates it from `schema.sql`. Stop the API first. |
 | `make test` | Run offline package tests, including the installed API wheel and worker entrypoints. |
 | `make test-live` | Run signed-in operator acceptance separately, excluding Nomad worker cases. |
 | `make test-live-extended` | Alias for `test-live`; retained contract. |
