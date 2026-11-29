@@ -131,3 +131,8 @@ link for worker commands now points to the supported worker handoff guide.
 Verification is captured by the supplemental
 [workspace evidence script](SLICE25_WORKSPACE_EVIDENCE.sh) and
 [capture](SLICE25_WORKSPACE_EVIDENCE.md); existing evidence remains unchanged.
+
+Final verification: `make check` passed; `make test` passed with **544 passed,
+19 deselected**; signed-in `make test-live` passed with **9 passed,
+554 deselected**. `git diff --check` passed. No real Nomad/worker or Kiro UI
+acceptance was run, and no developer cluster was changed.
