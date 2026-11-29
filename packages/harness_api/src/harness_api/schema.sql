@@ -344,6 +344,14 @@ CREATE TABLE work_attempts (
 
 CREATE INDEX attempts_by_work_item ON work_attempts(work_item_id, created_at, id);
 
+CREATE TABLE work_attempt_executions (
+    attempt_id INTEGER PRIMARY KEY REFERENCES work_attempts(id),
+    nomad_address TEXT NOT NULL CHECK (length(nomad_address) > 0),
+    job_key TEXT NOT NULL CHECK (length(job_key) > 0),
+    bound_at TEXT NOT NULL,
+    UNIQUE (nomad_address, job_key)
+) STRICT;
+
 CREATE TABLE work_attempt_grants (
     id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
     attempt_id INTEGER NOT NULL REFERENCES work_attempts(id),

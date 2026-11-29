@@ -10,8 +10,10 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
+from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 from typing import Literal, NotRequired, TypedDict, cast
+from urllib.error import HTTPError
 
 from ..database import (
     ADMIN_USER_ID,
@@ -19,6 +21,8 @@ from ..database import (
     WorkspaceStorageError,
     utc_timestamp,
 )
+from ..execution import WorkloadStatus
+from ..nomad_identity import nomad_job_path, normalize_nomad_address
 from .activity import (
     CallReference,
     SkillReference,
@@ -87,6 +91,21 @@ class AttemptGrant(TypedDict):
     attempt_id: str
     granted_at: str
     revoked_at: str | None
+
+
+class AttemptExecutionBinding(TypedDict):
+    attempt_id: str
+    nomad_address: str
+    job_id: str
+    bound_at: str
+
+
+class AttemptExecutionInspection(TypedDict):
+    attempt_id: str
+    binding: AttemptExecutionBinding | None
+    availability: Literal["unbound", "observed", "missing", "unavailable"]
+    status: WorkloadStatus | None
+    error: str | None
 
 
 class WorkArtifact(TypedDict):
@@ -722,6 +741,112 @@ class WorkAPI(WorkspaceDatabase):
         with self._connection("ro") as db:
             db.execute("BEGIN")
             return self._attempt(db, attempt_id)
+
+    def _execution_binding(
+        self, db: sqlite3.Connection, attempt_id: str
+    ) -> AttemptExecutionBinding | None:
+        row = db.execute(
+            "SELECT nomad_address,job_key AS job_id,bound_at FROM work_attempt_executions WHERE attempt_id = ?",
+            (self._attempt_row_id(db, attempt_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        return AttemptExecutionBinding(
+            attempt_id=attempt_id,
+            nomad_address=row["nomad_address"],
+            job_id=row["job_id"],
+            bound_at=row["bound_at"],
+        )
+
+    def bind_attempt_execution(
+        self, attempt_id: str, nomad_address: str, job_id: str
+    ) -> AttemptExecutionBinding:
+        """Save immutable submission intent; this neither submits nor grants launch authority."""
+        attempt_id = validate_attempt_id(attempt_id)
+        try:
+            address = normalize_nomad_address(nomad_address)
+            nomad_job_path(job_id)
+        except ValueError as error:
+            raise WorkValidationError(str(error)) from error
+        with self._write() as db:
+            attempt = self._attempt(db, attempt_id)
+            saved = self._execution_binding(db, attempt_id)
+            if saved is not None:
+                if (saved["nomad_address"], saved["job_id"]) != (address, job_id):
+                    raise WorkConflictError(
+                        "Attempt already has a different execution binding."
+                    )
+                return saved
+            self._valid_binding(db, self._item(db, attempt["work_item_id"]))
+            if attempt["scratch_cleaned_at"] is not None:
+                raise WorkConflictError(
+                    "A cleaned attempt cannot bind a new execution."
+                )
+            if db.execute(
+                "SELECT 1 FROM work_attempt_executions WHERE nomad_address = ? AND job_key = ?",
+                (address, job_id),
+            ).fetchone():
+                raise WorkConflictError(
+                    "The Nomad job already belongs to another attempt."
+                )
+            db.execute(
+                "INSERT INTO work_attempt_executions(attempt_id,nomad_address,job_key,bound_at) VALUES (?,?,?,?)",
+                (
+                    self._attempt_row_id(db, attempt_id),
+                    address,
+                    job_id,
+                    utc_timestamp(),
+                ),
+            )
+            return cast(
+                AttemptExecutionBinding, self._execution_binding(db, attempt_id)
+            )
+
+    def inspect_attempt_execution(self, attempt_id: str) -> AttemptExecutionInspection:
+        """Observe the saved destination without changing workspace or scheduler state."""
+        # The backend imports the shared attempt validator from this module.
+        from ..nomad import NomadBackend
+
+        with self._connection("ro") as db:
+            db.execute("BEGIN")
+            self._attempt(db, attempt_id)
+            binding = self._execution_binding(db, attempt_id)
+        result = AttemptExecutionInspection(
+            attempt_id=attempt_id,
+            binding=binding,
+            availability="unbound",
+            status=None,
+            error=None,
+        )
+        if binding is None:
+            return result
+        backend = NomadBackend(binding["nomad_address"])
+        try:
+            result["status"] = backend.inspect(binding["job_id"])
+        except HTTPError as error:
+            error.close()
+            job_url = f"{backend.address}/v1/{nomad_job_path(binding['job_id'])}"
+            result["availability"] = (
+                "missing"
+                if error.code == 404 and error.url == job_url
+                else "unavailable"
+            )
+            result["error"] = (
+                f"Nomad returned HTTP {error.code} while inspecting the bound execution."
+            )
+        except (
+            OSError,
+            HTTPException,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as error:
+            result["availability"] = "unavailable"
+            result["error"] = f"Could not inspect the bound execution: {error}"
+        else:
+            result["availability"] = "observed"
+        return result
 
     def list_attempts(self, work_item_id: int) -> list[WorkAttempt]:
         with self._connection("ro") as db:

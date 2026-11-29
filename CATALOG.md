@@ -175,6 +175,7 @@ for the FastAPI contracts and [identity and attribution](TERMINOLOGY.md#identity
 | `GoalAPI` | Goals/revisions, observations, assessments, decisions, grants, operator runs and call history. |
 | `SkillAPI`, `read_skill_catalog` | Committed catalog import, exact revision reads and their provenance. |
 | `WorkAPI` | Immutable work items, delegated creation, attempts, scratch bindings, credential grants, worker calls and saved artifacts. |
+| `WorkAPI.bind_attempt_execution/inspect_attempt_execution` | Save an attempt's intended Nomad cluster/job before submission and inspect that destination after reopening the workspace. [Caller walkthrough](docs/worker-handoff.md#save-the-destination-before-submitting) |
 | `NomadWorkerAttempt`, `NomadWorkerRuntimeBinding`, `render_nomad_worker_job` | Pure worker job rendering from explicit selection and prepared bindings; no database, credential lookup or dispatch. [Inputs](docs/worker-handoff.md#render-a-nomad-worker-job) |
 | `NomadBackend.start_worker(attempt, runtime_binding)` | Submit the complete rendered worker job with the allocation guard; return the binding's job ID for `inspect`/`stop`. [Submission contract](docs/worker-handoff.md#submit-a-prepared-worker-job) |
 | `WorkloadSpec`, `NomadBackend.start/inspect/stop` | Submit and observe the separate digest-pinned workload contract on a caller-selected cluster. [Local Nomad](docs/local-nomad.md) |

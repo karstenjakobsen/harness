@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 
 from .execution import ExecutionState, WorkloadSpec, WorkloadStatus
 from .models.work import validate_attempt_id
+from .nomad_identity import nomad_job_path
 from .nomad_worker import (
     NomadWorkerAttempt,
     NomadWorkerRuntimeBinding,
@@ -76,13 +77,7 @@ class NomadBackend:
 
     @staticmethod
     def _job_path(handle: str) -> str:
-        # These unreserved characters cannot introduce a path, query or fragment.
-        # Legacy hashed handles remain valid alongside caller-assigned worker IDs.
-        if not isinstance(handle, str) or not re.fullmatch(
-            r"[A-Za-z0-9][A-Za-z0-9_.-]*", handle
-        ):
-            raise ValueError("Invalid Nomad workload handle.")
-        return f"job/{handle}"
+        return nomad_job_path(handle)
 
     def start_worker(
         self, attempt: NomadWorkerAttempt, runtime_binding: NomadWorkerRuntimeBinding

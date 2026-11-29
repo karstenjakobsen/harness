@@ -64,11 +64,21 @@ def cluster():
 
         def do_GET(self):
             state["reads"].append(self.path)
+            if callback := state.get("on_read"):
+                callback()
+            if state.get("invalid_json"):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{")
+                return
             if state["get_status"] is not None:
                 self.reply(state["get_status"], "unavailable")
                 return
             path = self.path.removeprefix("/v1/")
             if path.startswith("allocation/"):
+                if state.get("allocation_status"):
+                    self.reply(state["allocation_status"], "allocation unavailable")
+                    return
                 self.reply(
                     200, next(a for a in allocations if a["ID"] == path.split("/")[1])
                 )

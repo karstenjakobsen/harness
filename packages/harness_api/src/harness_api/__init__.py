@@ -57,6 +57,8 @@ from .models.skills import (
 )
 from .models.work import (
     MAX_ARTIFACT_BYTES,
+    AttemptExecutionBinding,
+    AttemptExecutionInspection,
     AttemptGrant,
     WorkAPI,
     WorkArtifact,
@@ -89,6 +91,8 @@ __all__ = [
     "AccountNotFoundError",
     "AccountValidationError",
     "AssessmentType",
+    "AttemptExecutionBinding",
+    "AttemptExecutionInspection",
     "AttemptGrant",
     "CallReference",
     "Completion",
