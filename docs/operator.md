@@ -84,6 +84,31 @@ checkout is unavailable. The public skill queries raise `SkillValidationError`
 for a malformed ID or revision (HTTP 422) and `SkillNotFoundError` for a valid
 key absent from the owner’s catalog history (HTTP 404). [Seed catalog](../skills)
 
+### Plan from an empty workspace
+
+The owner enables planning once by issuing one grant:
+
+```sh
+operator register planner                    # copy the operator ID
+operator goal grant-planning OPERATOR_ID     # copy the grant ID
+operator ask --definition-grant GRANT_ID \
+  "Build me a small Python hello-world script. Save a goal and tell me its ID."
+```
+
+In that one conversation the operator saves a top-level goal with
+`create_goal` and decides whether to add draft children with `create_subgoal`.
+A root alone is a valid plan. Each node is its own recorded call with its own
+retry key. Inspect the result with `operator goal show ROOT_ID --tree` or ask a
+fresh advisory session.
+
+"Once" means the owner issues the grant once. Each later planning conversation
+still selects it with `operator ask --definition-grant GRANT_ID`; plain
+`operator ask` stays advisory. A later session under the same grant can continue
+the plan after an interruption, because the grant covers every goal it saved.
+It cannot add children to owner-created goals or goals saved under another grant.
+After `operator goal withdraw-definition-grant GRANT_ID`, a replacement planning
+grant starts a new plan and cannot extend the old one.
+
 ### Delegate subgoal creation
 
 In a fresh workspace, use `operator goal grant-subgoals PARENT_ID OPERATOR_ID`
@@ -188,6 +213,6 @@ to see when the confirmations arrived and when the target changed. [Command cata
 | Bare `operator register` | Starts Codex sign-in. Named registration creates a workspace operator record. |
 | Advisory `operator ask` and MCP | The assistant reads saved goals through the admin-scoped MCP goal tools. History tools require a recorded run and can read across operators in the same workspace. |
 | `operator ask --completion-grant GRANT_ID` | The assistant can also complete the specific subgoal covered by the active grant. Harness derives the registered operator from the grant. |
-| `operator ask --definition-grant GRANT_ID` | The assistant can create top-level goals, create draft children under one parent, or revise one goal. The run’s bound grant determines the registered operator, permitted action and scope. |
+| `operator ask --definition-grant GRANT_ID` | The assistant can create top-level goals, create draft children under one parent, plan a tree under goals its planning grant saved, or revise one goal. The run’s bound grant determines the registered operator, permitted action and scope. |
 | `operator work` owner commands | The local workspace owner selects the goal revision, registered operator, brief, skill revisions and optional source checkout. The trusted owner prepares an attempt, binds its scratch directory and issues or revokes its credential separately. `operator work --workspace PATH` selects the workspace for these operations and for serving worker MCP. |
 | Worker MCP | A Bearer credential establishes one attempt and its exact grant. Tools accept no caller-selected attempt, operator or goal ID. Saved artifacts retain the attempt, work item, goal revision, registered operator and grant; every worker operation, including a retry, rechecks that authority. |

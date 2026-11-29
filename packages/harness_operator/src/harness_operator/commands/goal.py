@@ -193,6 +193,17 @@ def grant_subgoals(parent_id: int, operator_id: int) -> None:
 
 
 @goal.command()
+@click.argument("operator_id", type=POSITIVE_INTEGER)
+def grant_planning(operator_id: int) -> None:
+    """Grant planning authority and return the new grant.
+
+    This operator may create top-level goals and draft children under goals it
+    saved with this grant, until you withdraw it.
+    """
+    print_record(GoalAPI().grant_definition("plan_goals", operator_id))
+
+
+@goal.command()
 @click.argument("goal_id", type=POSITIVE_INTEGER)
 @click.argument("operator_id", type=POSITIVE_INTEGER)
 def grant_revision(goal_id: int, operator_id: int) -> None:
@@ -205,7 +216,7 @@ def grant_revision(goal_id: int, operator_id: int) -> None:
 @goal.command()
 @click.argument("grant_id", type=POSITIVE_INTEGER)
 def withdraw_definition_grant(grant_id: int) -> None:
-    """Withdraw a creation or revision grant and invalidate sessions bound to it."""
+    """Withdraw a creation, planning or revision grant and invalidate sessions bound to it."""
     print_record(GoalAPI().withdraw_definition_grant(grant_id))
 
 

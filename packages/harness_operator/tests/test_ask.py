@@ -212,6 +212,58 @@ def test_cli_binds_one_definition_grant_and_approves_its_tool(
     assert invoke("ask", "--definition-grant", grant["id"], "Save the definition.") == 1
 
 
+def test_planning_grant_cli_and_launcher_approve_both_creation_tools(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    goals = GoalAPI()
+    operator_id = OperatorAPI().register_operator("planner")["id"]
+
+    def invoke(*args):
+        monkeypatch.setattr(sys, "argv", ["operator", *map(str, args)])
+        return main()
+
+    assert invoke("goal", "grant-planning", "--help") == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "draft children under goals it saved with this grant" in help_text
+    assert invoke("goal", "grant-planning", operator_id, 1) == 2
+    assert invoke("goal", "grant-planning", 999) == 1
+    assert "registered operator" in capsys.readouterr().err
+    assert invoke("goal", "grant-planning", operator_id) == 0
+    grant = json.loads(capsys.readouterr().out)
+    assert grant == {
+        "id": grant["id"],
+        "action": "plan_goals",
+        "operator_id": operator_id,
+        "goal_id": None,
+    }
+
+    def run(command, **options):
+        overrides = [value for flag, value in pairwise(command) if flag == "-c"]
+        server = tomllib.loads("\n".join(overrides))["mcp_servers"]["harness_mcp"]
+        assert server["args"][-4:] == [
+            "--run-id",
+            "1",
+            "--definition-grant",
+            str(grant["id"]),
+        ]
+        assert server["tools"] == {
+            "create_goal": {"approval_mode": "approve"},
+            "create_subgoal": {"approval_mode": "approve"},
+        }
+        assert "The owner delegated planning in this workspace." in options["input"]
+        assert "a single goal is a valid plan" in options["input"]
+        assert goals.get_run(1)["definition_grant"] == grant
+        return subprocess.CompletedProcess(command, returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert invoke("ask", "--definition-grant", grant["id"], "Build me X.") == 0
+    assert goals.get_run(1)["outcome"] == "succeeded"
+    assert invoke("goal", "withdraw-definition-grant", grant["id"]) == 0
+    assert json.loads(capsys.readouterr().out) == grant
+    assert invoke("ask", "--definition-grant", grant["id"], "Build me X.") == 1
+
+
 def test_catalog_conflict_stops_ask_before_starting_a_run(
     tmp_path, monkeypatch, capsys
 ):

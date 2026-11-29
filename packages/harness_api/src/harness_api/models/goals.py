@@ -300,7 +300,7 @@ def _calendar_date(value: str, label: str) -> str:
     try:
         if date.fromisoformat(value).isoformat() == value:
             return value
-    except ValueError, TypeError:
+    except (ValueError, TypeError):
         pass
     raise GoalValidationError(f"{label} must be a calendar date in YYYY-MM-DD format.")
 
@@ -1276,10 +1276,10 @@ class GoalAPI(WorkspaceDatabase):
             )
         _validate_positive_integer(operator_id, "Operator ID")
         if action not in get_args(DefinitionAction.__value__) or (
-            action == "create_goal"
+            action in ("create_goal", "plan_goals")
         ) != (goal_id is None):
             raise GoalValidationError(
-                "Top-level creation takes no goal. Subgoal creation and revision require one goal."
+                "Top-level creation and planning take no goal. Subgoal creation and revision require one goal."
             )
         with self._write() as connection:
             if goal_id is not None:
@@ -1370,7 +1370,19 @@ class GoalAPI(WorkspaceDatabase):
                 "The tool call does not match this delegated write."
             )
         grant = self._get_definition_grant(connection, attempt["definition_grant_id"])
-        if grant["action"] != action or grant["goal_id"] != goal_id:
+        if grant["action"] == "plan_goals":
+            # A planning grant extends only goals it saved itself, in any session.
+            covered = action == "create_goal" or (
+                action == "create_subgoal"
+                and connection.execute(
+                    "SELECT 1 FROM goal_creation_retries WHERE grant_id = ? AND goal_id = ?",
+                    (grant["id"], goal_id),
+                ).fetchone()
+                is not None
+            )
+        else:
+            covered = grant["action"] == action and grant["goal_id"] == goal_id
+        if not covered:
             raise GoalValidationError(
                 "The definition grant does not cover this action and goal."
             )
@@ -1423,7 +1435,10 @@ class GoalAPI(WorkspaceDatabase):
         retry_key: str,
         **fields: Unpack[GoalDefinitionChanges],
     ) -> DelegatedGoalResult:
-        """Save a draft child against the parent revision reviewed by this call."""
+        """Save a draft child against the parent revision reviewed by this call.
+
+        A subgoal grant covers its one parent; a planning grant covers goals it saved.
+        """
         _validate_positive_integer(parent_goal_id, "Parent goal ID")
         _validate_positive_integer(expected_parent_revision, "Expected parent revision")
         criteria = fields.get("success_criteria")

@@ -474,3 +474,190 @@ def test_subgoal_audit_cannot_deny_an_applied_call(planning, retry):
         returned_goals=[result | {"observation_ids": [], "decision": None}],
     )
     assert api.get_run(run)["calls"][-1]["outcome"] == "returned"
+
+
+# Slice 23: a planning grant creates roots and extends only goals it saved.
+
+
+def plan_root(api, run_id, key="root", title="Hello-world script"):
+    return api.create_delegated_goal(
+        title,
+        call=api.start_tool_call(run_id, "create_goal"),
+        retry_key=key,
+        success_criteria="The script prints the greeting and exits 0.",
+    )
+
+
+def plan_child(api, run_id, parent, key, revision=1, title="Write the script"):
+    return api.create_delegated_subgoal(
+        parent,
+        revision,
+        title,
+        call=subgoal_call(api, run_id, parent, revision),
+        retry_key=key,
+        success_criteria="The file exists.",
+    )
+
+
+def retry_rows(path):
+    with closing(sqlite3.connect(path)) as db:
+        return db.execute(
+            "SELECT grant_id, retry_key, goal_id FROM goal_creation_retries ORDER BY goal_id"
+        ).fetchall()
+
+
+def test_planning_grant_saves_a_tree_and_continues_in_a_later_session(workspace):
+    path, api, operator_id = workspace
+    with pytest.raises(GoalValidationError, match="planning take no goal"):
+        api.grant_definition("plan_goals", operator_id, goal_id=1)
+    grant = api.grant_definition("plan_goals", operator_id)
+    assert grant == {
+        "id": grant["id"],
+        "operator_id": operator_id,
+        "action": "plan_goals",
+        "goal_id": None,
+    }
+    run = api.start_run(definition_grant_id=grant["id"])["id"]
+    assert api.get_run_write_action(run) == "plan_goals"
+
+    alone = plan_root(api, run, "alone", "Single goal")
+    root = plan_root(api, run)
+    child = plan_child(api, run, root["goal_id"], "child")
+    grandchild = plan_child(api, run, child["goal_id"], "grandchild", title="Run it")
+    assert alone["status"] == root["status"] == child["status"] == "draft"
+    assert api.get_goal_tree(alone["goal_id"])["goals"][0]["parent_goal_id"] is None
+
+    # A lost reply: the run ends, and a new session under the same grant replays
+    # the child and continues the plan.
+    api.finish_run(run, "failed")
+    reopened = GoalAPI(path)
+    later = reopened.start_run(definition_grant_id=grant["id"])["id"]
+    assert plan_child(reopened, later, root["goal_id"], "child") == child
+    with pytest.raises(GoalConflictError, match="different goal definition"):
+        plan_child(reopened, later, root["goal_id"], "child", title="Changed")
+    sibling = plan_child(reopened, later, root["goal_id"], "sibling", title="Test it")
+    reopened.update_goal(root["goal_id"], title="Hello world")
+    with pytest.raises(GoalConflictError, match="Stale parent revision"):
+        plan_child(reopened, later, root["goal_id"], "late")
+
+    tree = reopened.get_goal_tree(root["goal_id"])["goals"]
+    assert {g["id"]: g["parent_goal_id"] for g in tree} == {
+        root["goal_id"]: None,
+        child["goal_id"]: root["goal_id"],
+        grandchild["goal_id"]: child["goal_id"],
+        sibling["goal_id"]: root["goal_id"],
+    }
+    first = reopened.get_run(run)
+    assert first["definition_grant"] == grant and first["operator_id"] == operator_id
+    assert [c["committed_revision"]["goal_id"] for c in first["calls"]] == [
+        alone["goal_id"],
+        root["goal_id"],
+        child["goal_id"],
+        grandchild["goal_id"],
+    ]
+    replay, conflict, saved_sibling, stale = reopened.get_run(later)["calls"]
+    assert replay["retrieved_revision"] == {"goal_id": child["goal_id"], "revision": 1}
+    assert replay["committed_revision"] is None
+    assert conflict["committed_revision"] is conflict["retrieved_revision"] is None
+    assert saved_sibling["committed_revision"]["goal_id"] == sibling["goal_id"]
+    assert stale["committed_revision"] is stale["retrieved_revision"] is None
+
+
+def test_planning_grant_extends_only_goals_it_saved(workspace):
+    path, api, operator_id = workspace
+    owner_goal = api.create_goal("Owner goal")["id"]
+    planning = api.grant_definition("plan_goals", operator_id)
+    other_planning = api.grant_definition("plan_goals", operator_id)
+    top_level = api.grant_definition("create_goal", operator_id)
+    run = api.start_run(definition_grant_id=planning["id"])["id"]
+    other_run = api.start_run(definition_grant_id=other_planning["id"])["id"]
+    top_run = api.start_run(definition_grant_id=top_level["id"])["id"]
+    own = plan_root(api, run)["goal_id"]
+    foreign_plan = plan_root(api, other_run, "other")["goal_id"]
+    plain = api.create_delegated_goal(
+        "Plain", call=api.start_tool_call(top_run, "create_goal"), retry_key="plain"
+    )["goal_id"]
+    goals_before, retries_before = api.list_goals(), retry_rows(path)
+    history_before = api.get_run(run)["calls"]
+
+    for parent in (owner_goal, foreign_plan, plain):
+        with pytest.raises(GoalValidationError, match="does not cover"):
+            plan_child(api, run, parent, f"child-{parent}")
+    # A plain create_goal grant cannot add children, even to its own goal.
+    with pytest.raises(GoalValidationError, match="does not cover"):
+        plan_child(api, top_run, plain, "child")
+    advisory = api.start_run()["id"]
+    with pytest.raises(GoalValidationError, match="does not match"):
+        plan_child(api, advisory, own, "child")
+
+    assert api.list_goals() == goals_before and retry_rows(path) == retries_before
+    calls = api.get_run(run)["calls"]
+    assert calls[: len(history_before)] == history_before
+    for call in calls[len(history_before) :]:
+        assert call["committed_revision"] is call["retrieved_revision"] is None
+    assert plan_child(api, run, own, "child")["status"] == "draft"
+
+
+def test_withdrawn_planning_grant_cannot_be_extended_by_its_replacement(workspace):
+    path, api, operator_id = workspace
+    grant = api.grant_definition("plan_goals", operator_id)
+    run = api.start_run(definition_grant_id=grant["id"])["id"]
+    root = plan_root(api, run)["goal_id"]
+    plan_child(api, run, root, "child")
+    api.withdraw_definition_grant(grant["id"])
+    assert api.get_run_write_action(run) is None
+    snapshot, retries = api.list_goals(), retry_rows(path)
+    for key in ("child", "new"):
+        with pytest.raises(GoalValidationError, match="inactive"):
+            plan_child(api, run, root, key)
+    with pytest.raises(GoalValidationError, match="inactive"):
+        plan_root(api, run, "another")
+
+    replacement = api.grant_definition("plan_goals", operator_id)
+    with pytest.raises(GoalValidationError, match="inactive"):
+        plan_child(api, run, root, "new")
+    fresh = api.start_run(definition_grant_id=replacement["id"])["id"]
+    with pytest.raises(GoalValidationError, match="does not cover"):
+        plan_child(api, fresh, root, "new")
+    assert api.list_goals() == snapshot and retry_rows(path) == retries
+    new_root = plan_root(api, fresh, "fresh")["goal_id"]
+    assert plan_child(api, fresh, new_root, "child")["status"] == "draft"
+
+    OperatorAPI(path).unregister_operator(operator_id)
+    with pytest.raises(GoalValidationError, match="inactive"):
+        plan_child(api, fresh, new_root, "after")
+    assert api.get_run(run)["definition_grant"] == grant
+
+
+def test_failed_planning_child_transaction_leaves_no_goal_or_retry(workspace):
+    path, api, operator_id = workspace
+    grant = api.grant_definition("plan_goals", operator_id)
+    run = api.start_run(definition_grant_id=grant["id"])["id"]
+    root = plan_root(api, run)["goal_id"]
+    retries = retry_rows(path)
+    with closing(sqlite3.connect(path, autocommit=True)) as db:
+        db.execute("""
+            CREATE TRIGGER fail_link BEFORE INSERT ON run_call_revisions
+            BEGIN SELECT RAISE(ABORT, 'forced link failure'); END;
+        """)
+        with pytest.raises(GoalStorageError):
+            plan_child(api, run, root, "child")
+        assert [g["id"] for g in api.list_goals()] == [root]
+        assert retry_rows(path) == retries
+        db.execute("DROP TRIGGER fail_link")
+    assert plan_child(api, run, root, "child")["goal_id"] == root + 1
+
+
+def test_planning_grant_survives_reopen_and_schema_requires_no_goal(workspace):
+    path, api, operator_id = workspace
+    grant = api.grant_definition("plan_goals", operator_id)
+    root = plan_root(api, api.start_run(definition_grant_id=grant["id"])["id"])
+    reopened = GoalAPI(path)
+    assert reopened.get_definition_grant(grant["id"]) == grant
+    later = reopened.start_run(definition_grant_id=grant["id"])["id"]
+    assert plan_child(reopened, later, root["goal_id"], "child")["status"] == "draft"
+    with closing(sqlite3.connect(path)) as db, pytest.raises(sqlite3.IntegrityError):
+        db.execute(
+            "INSERT INTO goal_definition_grants (operator_id, goal_id, action, granted_at) VALUES (?, ?, 'plan_goals', 'now')",
+            (operator_id, root["goal_id"]),
+        )
