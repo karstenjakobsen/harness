@@ -242,6 +242,8 @@ def test_inspection_releases_sqlite_snapshot_and_preserves_backend_observation(
         [
             {
                 "ID": "original",
+                "JobID": handle,
+                "Job": copy.deepcopy(jobs[handle]),
                 "CreateIndex": 1,
                 "ClientStatus": "lost",
                 "NextAllocation": "replacement",
@@ -310,6 +312,8 @@ def test_unavailable_observations_never_become_execution_or_container_outcomes(
         allocations.append(
             {
                 "ID": "malformed",
+                "JobID": handle,
+                "Job": copy.deepcopy(jobs[handle]),
                 "CreateIndex": 1,
                 "ClientStatus": "complete",
                 "TaskStates": ["not a task-state mapping"],
@@ -424,6 +428,52 @@ def test_bound_inspection_rejects_redirect_without_contacting_another_cluster(
             thread.join()
 
 
+@pytest.mark.parametrize("mismatch", ["attempt", "job-id"])
+def test_bound_inspection_rechecks_allocation_identity_between_reads(
+    workspace, cluster, worker_inputs, mismatch
+):
+    _, _, work, _, attempt, _ = workspace
+    backend, jobs, requests, allocations, state = cluster
+    selection, runtime = worker_inputs
+    handle = backend.start_worker(replace(selection, attempt_id=attempt["id"]), runtime)
+    saved = work.bind_attempt_execution(attempt["id"], backend.address, handle)
+    before = work.get_attempt_details(attempt["id"])
+    state["reads"].clear()
+
+    def replace_execution():
+        if state["reads"][-1] != f"/v1/job/{handle}/allocations":
+            return
+        # The initial job read matched; Nomad then returns another execution.
+        assert state["reads"] == [f"/v1/job/{handle}", f"/v1/job/{handle}/allocations"]
+        if mismatch == "attempt":
+            jobs[handle]["Meta"]["harness_worker_attempt_id"] = "another-attempt"
+        allocations.append(
+            {
+                "ID": "another-workers-success",
+                "CreateIndex": 1,
+                "JobID": "another-job" if mismatch == "job-id" else handle,
+                "Job": copy.deepcopy(jobs[handle]),
+                "ClientStatus": "complete",
+                "DesiredStatus": "run",
+                "TaskStates": {
+                    "workload": {"Events": [{"Type": "Terminated", "ExitCode": 0}]}
+                },
+            }
+        )
+
+    state["on_read"] = replace_execution
+    result = work.inspect_attempt_execution(attempt["id"])
+    assert result["availability"] == "unavailable"
+    assert result["binding"] == saved and result["status"] is None and result["error"]
+    assert state["reads"] == [
+        f"/v1/job/{handle}",
+        f"/v1/job/{handle}/allocations",
+        "/v1/allocation/another-workers-success",
+    ]
+    assert len(requests) == 1 and not state["deletes"]
+    assert work.get_attempt_details(attempt["id"]) == before
+
+
 def test_unbound_and_unreachable_ignore_environment_destinations(
     workspace, cluster, monkeypatch
 ):
@@ -503,6 +553,8 @@ print(json.dumps(binding))
         allocations.append(
             {
                 "ID": "original-process-allocation",
+                "JobID": saved["job_id"],
+                "Job": copy.deepcopy(jobs[saved["job_id"]]),
                 "CreateIndex": 1,
                 "ClientStatus": "complete",
                 "DesiredStatus": "run",

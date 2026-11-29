@@ -100,3 +100,10 @@ redirects during bound inspection. Five regressions reproduced the failures;
 101 focused cases and 436 offline cases now pass, with lint, formatting and
 production type checks passing. The submission walkthrough also supplies the
 required model and effort. The original evidence capture remains unchanged.
+
+
+The [allocation identity follow-up](SLICE20_ALLOCATION_EVIDENCE.md) also verifies
+the embedded allocation job against the binding, reusing the same identity check.
+Two between-reads regressions now return unavailable without attributing another
+execution's outcome; 103 focused cases and 438 offline tests pass. No schema
+change or retry mechanism was added, and all earlier evidence is unchanged.

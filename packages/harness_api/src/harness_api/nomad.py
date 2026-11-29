@@ -207,6 +207,17 @@ class NomadBackend:
             )
         return handle
 
+    def _check_worker_identity(self, handle: str, job: object, attempt_id: str) -> None:
+        if (
+            not isinstance(job, dict)
+            or not self._owns_job(handle, job)
+            or job["Meta"].get("harness_execution_version") != "worker-1"
+            or job["Meta"].get("harness_worker_attempt_id") != attempt_id
+        ):
+            raise WorkloadConflictError(
+                f"Job {handle} does not match the bound worker attempt {attempt_id}."
+            )
+
     def inspect(
         self, handle: str, *, expected_attempt_id: str | None = None
     ) -> WorkloadStatus:
@@ -221,14 +232,8 @@ class NomadBackend:
             )
 
         job = read(path)
-        if expected_attempt_id is not None and (
-            not self._owns_job(handle, job)
-            or job["Meta"].get("harness_execution_version") != "worker-1"
-            or job["Meta"].get("harness_worker_attempt_id") != expected_attempt_id
-        ):
-            raise WorkloadConflictError(
-                f"Job {handle} does not match the bound worker attempt {expected_attempt_id}."
-            )
+        if expected_attempt_id is not None:
+            self._check_worker_identity(handle, job, expected_attempt_id)
         # The default includes replacements and excludes older, purged job instances.
         allocations = read(f"{path}/allocations") or []
         state: ExecutionState
@@ -239,6 +244,12 @@ class NomadBackend:
             return WorkloadStatus(state, handle)
         ordered = sorted(allocations, key=lambda a: (a["CreateIndex"], a["ID"]))
         alloc = read(f"allocation/{ordered[0]['ID']}")
+        if expected_attempt_id is not None:
+            if alloc.get("JobID") != handle:
+                raise WorkloadConflictError(
+                    f"Allocation does not belong to the bound job {handle}."
+                )
+            self._check_worker_identity(handle, alloc.get("Job"), expected_attempt_id)
         replacements = [a["ID"] for a in ordered[1:]]
         original_id = alloc["ID"]
         if alloc.get("PreviousAllocation"):

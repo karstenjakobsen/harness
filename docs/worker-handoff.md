@@ -170,8 +170,9 @@ reports:
 
 An observed scheduler state of `unknown` stays unknown, including lost or
 replacement allocations. Guard/successor exit codes cannot establish the original
-worker's success. Bound inspection checks recognized worker metadata against the
-saved attempt and job ID before reading allocations; a mismatch is `unavailable`
+worker's success. Bound inspection checks both the fetched job and the returned
+allocation's embedded job against the saved attempt/job identity, including the
+allocation's `JobID`; a mismatch is `unavailable`
 with no attributed outcome. It rejects HTTP redirects on every inspection read,
 so another destination receives no redirected request. Inspection makes no
 writes, launches no worker, uses no fallback
