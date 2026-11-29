@@ -285,3 +285,99 @@ def test_catalog_conflict_stops_ask_before_starting_a_run(
     assert "Bump its revision" in capsys.readouterr().err
     with pytest.raises(RunNotFoundError):
         goals.get_run(1)
+
+
+@pytest.mark.parametrize("returncode", [0, 7])
+def test_named_ask_approves_discovered_tools_and_attaches_exactly_one_run(
+    monkeypatch, tmp_path, returncode
+):
+    import asyncio
+
+    from launch_support import stdio_session
+
+    from harness_api import DATABASE_PATH, OPERATOR_WRITE_TOOLS
+
+    selected = tmp_path / "selected"
+    selected.mkdir()
+    monkeypatch.chdir(tmp_path)
+    api = GoalAPI(selected / DATABASE_PATH)
+    operator = OperatorAPI(selected / DATABASE_PATH).register_operator("planner")
+    launched = []
+
+    def run(command, **options):
+        overrides = [value for flag, value in pairwise(command) if flag == "-c"]
+        server = tomllib.loads("\n".join(overrides))["mcp_servers"]["harness_mcp"]
+        assert server["args"] == [
+            "-P",
+            "-m",
+            "harness_mcp.server",
+            "--workspace",
+            str(selected),
+            "--run-id",
+            "1",
+        ]
+        assert server["tools"] == {
+            tool: {"approval_mode": "approve"} for tool in OPERATOR_WRITE_TOOLS
+        }
+        assert api.get_run(1)["operator_id"] == operator["id"]
+        assert api.get_run(1)["outcome"] == "unfinished"
+        assert "Registration authorizes" in options["input"]
+
+        async def attach():
+            async with stdio_session(server["args"]) as session:
+                tools = {t.name for t in (await session.list_tools()).tools}
+                assert set(OPERATOR_WRITE_TOOLS) <= tools
+                result = await session.call_tool("get_run", {"run_id": 1})
+                assert (
+                    not result.isError
+                    and result.structuredContent["operator_id"] == operator["id"]
+                )
+
+        asyncio.run(attach())
+        # The subprocess's clean disconnect must not finish the CLI's run.
+        assert api.get_run(1)["outcome"] == "unfinished"
+        with pytest.raises(RunNotFoundError):
+            api.get_run(2)
+        launched.append(command)
+        return subprocess.CompletedProcess(command, returncode=returncode)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "operator",
+            "ask",
+            "--workspace",
+            str(selected),
+            "--operator",
+            "planner",
+            "Save a goal.",
+        ],
+    )
+    assert main() == returncode
+    assert len(launched) == 1
+    assert api.get_run(1)["outcome"] == ("succeeded" if returncode == 0 else "failed")
+    assert api.get_run(1)["calls"][0]["tool"] == "get_run"
+    with pytest.raises(RunNotFoundError):
+        api.get_run(2)
+    assert not (tmp_path / DATABASE_PATH).exists()
+
+
+def test_named_ask_rejects_mixing_scoped_grants(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "operator",
+            "ask",
+            "--operator",
+            "planner",
+            "--definition-grant",
+            "1",
+            "Save a goal.",
+        ],
+    )
+    assert main() == 2
+    assert "Choose one operator name or one grant" in capsys.readouterr().err

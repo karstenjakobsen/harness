@@ -21,6 +21,7 @@ from harness_api import (
     WorkAPI,
     WorkAuthorizationError,
     WorkConflictError,
+    WorkNotFoundError,
     WorkStorageError,
 )
 
@@ -28,7 +29,7 @@ pytest_plugins = ("test_nomad", "test_work")
 
 
 @pytest.fixture
-def ready_launch(workspace, cluster, worker_inputs, tmp_path):
+def ready_launch(workspace, cluster, worker_inputs, tmp_path, request):
     path, goals, work, item, attempt, scratch = workspace
     backend, _, _, _, _ = cluster
     selection, runtime = worker_inputs
@@ -48,8 +49,13 @@ def ready_launch(workspace, cluster, worker_inputs, tmp_path):
         )
     }
     work = WorkAPI(path, launch_configuration=config)
-    grant = work.grant_launch(attempt["id"], item["operator_id"])
-    run = goals.start_run(launch_grant_id=grant["id"])
+    grant = None
+    if getattr(request, "param", None) == "registered":
+        name = OperatorAPI(path).get_operator(item["operator_id"])["name"]
+        run = goals.start_run(operator_name=name)
+    else:
+        grant = work.grant_launch(attempt["id"], item["operator_id"])
+        run = goals.start_run(launch_grant_id=grant["id"])
     return path, goals, work, item, attempt["id"], config, grant, run
 
 
@@ -634,3 +640,73 @@ def test_foreign_job_conflict_surfaces_and_admission_survives_collection(
     assert found["launch"] == saved and found["inspection"]["availability"] == "missing"
     assert goals.get_run(run["id"])["calls"][0] == history["calls"][0]
     assert len(posts) == 2 and not state["deletes"]
+
+
+@pytest.mark.parametrize("ready_launch", ["registered"], indirect=True)
+def test_registered_launch_replay_keeps_original_actor_without_grants(
+    ready_launch, cluster
+):
+    path, goals, work, item, attempt, _, grant, run = ready_launch
+    assert grant is None
+    other = OperatorAPI(path).register_operator("Launcher")
+    run = goals.start_run(operator_name="Launcher")
+    original = call_for(goals, run, attempt)
+    result = work.launch_attempt(attempt, call=original)
+    saved = result["launch"]
+    assert saved["grant_id"] is None and saved["operator_id"] == other["id"]
+    assert saved["operator_id"] != item["operator_id"]
+    assert saved["originating_call"] == original and saved["outcome"] == "confirmed"
+    assert goals.get_run(run["id"])["calls"][0]["launch"] == result
+    goals.finish_tool_call(original, "returned", returned_launch=result)
+    cluster[1].clear()
+    replay = work.launch_attempt(attempt, call=call_for(goals, run, attempt))
+    assert (
+        replay["launch"] == saved and replay["inspection"]["availability"] == "missing"
+    )
+    assert len(cluster[2]) == 1
+    before = (len(cluster[2]), len(cluster[4]["reads"]))
+    OperatorAPI(path).unregister_operator(other["id"])
+    OperatorAPI(path).register_operator("Launcher")
+    with pytest.raises(WorkAuthorizationError):
+        work.launch_attempt(attempt, call=call_for(goals, run, attempt))
+    assert (len(cluster[2]), len(cluster[4]["reads"])) == before
+    assert work.get_attempt_launch(attempt) == saved
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT count(*) FROM attempt_launch_grants").fetchone() == (
+            0,
+        )
+
+
+@pytest.mark.parametrize("ready_launch", ["registered"], indirect=True)
+@pytest.mark.parametrize(
+    "invalid", ["missing-preparation", "revoked", "stale", "target", "foreign"]
+)
+def test_registered_launch_denials_contact_zero_scheduler_endpoints(
+    ready_launch, cluster, invalid
+):
+    path, goals, work, item, attempt, _, _, run = ready_launch
+    call = call_for(goals, run, attempt)
+    if invalid == "missing-preparation":
+        work = WorkAPI(path)
+    elif invalid == "revoked":
+        OperatorAPI(path).unregister_operator(item["operator_id"])
+    elif invalid == "stale":
+        goals.update_goal(item["goal_id"], title="Changed")
+    elif invalid == "target":
+        attempt = "other"
+    elif invalid == "foreign":
+        from harness_api import UserAPI
+
+        foreign = UserAPI(path).create_user("foreign")["id"]
+        with closing(sqlite3.connect(path, autocommit=True)) as db:
+            db.execute(
+                "UPDATE goals SET owner_user_id = ? WHERE id = ?",
+                (foreign, item["goal_id"]),
+            )
+    with pytest.raises(
+        (LaunchPreparationError, WorkAuthorizationError, WorkNotFoundError)
+    ):
+        work.launch_attempt(attempt, call=call)
+    assert not cluster[2] and not cluster[4]["reads"] and not cluster[4]["deletes"]
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT count(*) FROM attempt_launches").fetchone() == (0,)

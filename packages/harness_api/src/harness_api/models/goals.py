@@ -17,7 +17,10 @@ from ..database import (
     utc_timestamp,
 )
 from . import GoalStatus
+from .accounts import active_registration
 from .activity import (
+    DEFINITION_ACTION_TOOLS,
+    OPERATOR_WRITE_TOOLS,
     ActivityReadEntry,
     ActivityReadReference,
     CallActivity,
@@ -59,7 +62,7 @@ from .work_delegation import active_delegation_grant
 
 EVENT_COLUMNS = """
 event.id AS event_id, event.actor_user_id, event.recorded_at, statement.payload, event.statement_evidence_id,
-event.completion_grant_id, grant.operator_id, json_extract(event.payload, '$.rationale') AS rationale,
+event.completion_grant_id, coalesce(event.recorded_by_operator_id, grant.operator_id) AS operator_id, json_extract(event.payload, '$.rationale') AS rationale,
 (SELECT json_group_array(evidence_id) FROM completion_citations
  WHERE decision_id = event.id) AS evidence_ids
 """
@@ -163,7 +166,7 @@ class Completion(_CompletionFields):
 
 
 class DelegatedCompletion(_CompletionFields):
-    completion_grant_id: int
+    completion_grant_id: int | None
     recorded_by_operator_id: int
     rationale: str
 
@@ -400,7 +403,7 @@ def _completion(row: sqlite3.Row) -> Completion | DelegatedCompletion | None:
         evidence_ids=sorted(json.loads(row["evidence_ids"])),
         recorded_at=row["recorded_at"],
     )
-    if row["completion_grant_id"] is not None:
+    if row["operator_id"] is not None:
         return DelegatedCompletion(
             **fields,
             completion_grant_id=row["completion_grant_id"],
@@ -672,8 +675,9 @@ class GoalAPI(WorkspaceDatabase):
         definition_grant_id: int | None = None,
         delegation_grant_id: int | None = None,
         launch_grant_id: int | None = None,
+        operator_name: str | None = None,
     ) -> OperatorRun:
-        """Bind a run to the exact grant checked at launch, or start an advisory run."""
+        """Start an advisory, scoped-grant or trusted local named session."""
         if (
             sum(
                 value is not None
@@ -682,12 +686,25 @@ class GoalAPI(WorkspaceDatabase):
                     definition_grant_id,
                     delegation_grant_id,
                     launch_grant_id,
+                    operator_name,
                 )
             )
             > 1
         ):
-            raise GoalValidationError("A run can bind only one grant.")
+            raise GoalValidationError("A run can bind only one grant or operator name.")
         with self._write() as connection:
+            standing_operator_id = None
+            if operator_name is not None:
+                name = _require_text(operator_name, "Operator name").strip()
+                matches = connection.execute(
+                    "SELECT id FROM operators WHERE name = ? AND owner_user_id = ? AND deleted_at IS NULL",
+                    (name, ADMIN_USER_ID),
+                ).fetchall()
+                if len(matches) != 1:
+                    raise GoalValidationError(
+                        "Operator name must identify exactly one active workspace operator."
+                    )
+                standing_operator_id = matches[0]["id"]
             if completion_grant_id is not None:
                 self._get_completion_grant(connection, completion_grant_id)
             if definition_grant_id is not None:
@@ -714,8 +731,8 @@ class GoalAPI(WorkspaceDatabase):
                     )
             run_id = connection.execute(
                 """
-                INSERT INTO operator_runs (owner_user_id, completion_grant_id, definition_grant_id, delegation_grant_id, launch_grant_id, started_at)
-                VALUES (?, ?, ?, ?, ?, ?) RETURNING id
+                INSERT INTO operator_runs (owner_user_id, completion_grant_id, definition_grant_id, delegation_grant_id, launch_grant_id, standing_operator_id, started_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """,
                 (
                     ADMIN_USER_ID,
@@ -723,6 +740,7 @@ class GoalAPI(WorkspaceDatabase):
                     definition_grant_id,
                     delegation_grant_id,
                     launch_grant_id,
+                    standing_operator_id,
                     utc_timestamp(),
                 ),
             ).fetchone()[0]
@@ -747,10 +765,10 @@ class GoalAPI(WorkspaceDatabase):
         self, run_id: int
     ) -> (
         DefinitionAction
-        | Literal["complete_goal", "delegate_work", "launch_attempt"]
+        | Literal["complete_goal", "delegate_work", "launch_attempt", "registered"]
         | None
     ):
-        """Return the action the run's exact grant currently authorizes."""
+        """Resolve live standing registration or the run's exact scoped authority."""
         _validate_positive_integer(run_id, "Run ID")
         with self._connection("ro") as connection:
             connection.execute("BEGIN")
@@ -758,6 +776,10 @@ class GoalAPI(WorkspaceDatabase):
             if run["outcome"] != "unfinished":
                 return None
             try:
+                if active_registration(
+                    connection, run["standing_operator_id"], ADMIN_USER_ID
+                ):
+                    return "registered"
                 if (
                     run["launch_grant_id"] is not None
                     and active_launch_grant(
@@ -785,6 +807,15 @@ class GoalAPI(WorkspaceDatabase):
                 # Historical runs retain the grant ID after its authority ends.
                 return None
             return None
+
+    def get_run_write_tools(self, run_id: int) -> tuple[HarnessTool, ...]:
+        """The write surface shared by local launch approval and MCP discovery."""
+        action = self.get_run_write_action(run_id)
+        if action == "registered":
+            return OPERATOR_WRITE_TOOLS
+        if action in DEFINITION_ACTION_TOOLS:
+            return DEFINITION_ACTION_TOOLS[action]
+        return (action,) if action is not None else ()
 
     def get_run(self, run_id: int, *, call: CallReference | None = None) -> OperatorRun:
         _validate_positive_integer(run_id, "Run ID")
@@ -1178,7 +1209,7 @@ class GoalAPI(WorkspaceDatabase):
         _validate_positive_integer(call["sequence"], "Call sequence")
         row = connection.execute(
             """
-            SELECT call.*, run.completion_grant_id, run.definition_grant_id, run.delegation_grant_id, run.launch_grant_id,
+            SELECT call.*, run.standing_operator_id, run.completion_grant_id, run.definition_grant_id, run.delegation_grant_id, run.launch_grant_id,
                    run.outcome AS run_outcome, link.kind AS revision_kind,
                    link.goal_id AS revision_goal_id, link.revision AS saved_revision,
                    work.work_item_id, work.kind AS work_item_kind, launch.attempt_id AS launch_attempt_id, review.result AS work_read_result
@@ -1357,15 +1388,30 @@ class GoalAPI(WorkspaceDatabase):
         action: DefinitionAction,
         goal_id: int | None = None,
         expected_revision: int | None = None,
-    ) -> DefinitionGrant:
+    ) -> tuple[int | None, int]:
         attempt = self._open_tool_call(connection, call)
         if (
             attempt["run_outcome"] != "unfinished"
             or attempt["tool"] != action
-            or attempt["definition_grant_id"] is None
             or attempt["target_goal_id"] != goal_id
             or attempt["target_revision"] != expected_revision
         ):
+            raise GoalValidationError(
+                "The tool call does not match this delegated write."
+            )
+        if attempt["standing_operator_id"] is not None:
+            if not active_registration(
+                connection, attempt["standing_operator_id"], ADMIN_USER_ID
+            ):
+                raise GoalValidationError(
+                    "The registered operator is inactive or unavailable."
+                )
+            if attempt["revision_kind"] is not None:
+                raise GoalConflictError(
+                    "This tool call already saved a revision result. Use a new call to retry."
+                )
+            return None, attempt["standing_operator_id"]
+        if attempt["definition_grant_id"] is None:
             raise GoalValidationError(
                 "The tool call does not match this delegated write."
             )
@@ -1390,7 +1436,7 @@ class GoalAPI(WorkspaceDatabase):
             raise GoalConflictError(
                 "This tool call already saved a revision result. Use a new call to retry."
             )
-        return grant
+        return grant["id"], grant["operator_id"]
 
     @staticmethod
     def _link_revision(
@@ -1474,7 +1520,7 @@ class GoalAPI(WorkspaceDatabase):
             request.extend((parent_goal_id, expected_parent_revision))
         fingerprint = sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
         with self._write() as connection:
-            grant = self._definition_write_grant(
+            grant_id, operator_id = self._definition_write_grant(
                 connection,
                 call,
                 "create_goal" if parent_goal_id is None else "create_subgoal",
@@ -1491,8 +1537,8 @@ class GoalAPI(WorkspaceDatabase):
                     f"Stale parent revision. Current revision is {parent['revision']}."
                 )
             existing = connection.execute(
-                "SELECT goal_id, status, fingerprint FROM goal_creation_retries WHERE grant_id = ? AND retry_key = ?",
-                (grant["id"], retry_key),
+                "SELECT goal_id, status, fingerprint FROM goal_creation_retries WHERE grant_id IS ? AND operator_id IS ? AND retry_key = ?",
+                (grant_id, operator_id if grant_id is None else None, retry_key),
             ).fetchone()
             if existing is not None:
                 if existing["fingerprint"] != fingerprint:
@@ -1517,8 +1563,15 @@ class GoalAPI(WorkspaceDatabase):
                 connection, title, status, definition, parent_goal_id
             )
             connection.execute(
-                "INSERT INTO goal_creation_retries (grant_id, retry_key, fingerprint, goal_id, status) VALUES (?, ?, ?, ?, ?)",
-                (grant["id"], retry_key, fingerprint, goal_id, status),
+                "INSERT INTO goal_creation_retries (grant_id, operator_id, retry_key, fingerprint, goal_id, status) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    grant_id,
+                    operator_id if grant_id is None else None,
+                    retry_key,
+                    fingerprint,
+                    goal_id,
+                    status,
+                ),
             )
             result = DelegatedGoalResult(goal_id=goal_id, revision=1, status=status)
             self._link_revision(connection, call, result, "committed")
@@ -1768,7 +1821,7 @@ class GoalAPI(WorkspaceDatabase):
         goal_id: int,
         revision: int,
         *,
-        completion_grant_id: int,
+        completion_grant_id: int | None = None,
         rationale: str,
         evidence_ids: list[int] | tuple[int, ...],
         call: CallReference | None = None,
@@ -1799,10 +1852,18 @@ class GoalAPI(WorkspaceDatabase):
                 raise GoalValidationError(
                     f"Stale revision. Current revision is {goal['revision']}."
                 )
+            standing_operator_id = None
             if call is not None:
                 attempt = self._open_tool_call(connection, call)
+                standing_operator_id = attempt["standing_operator_id"]
+                if standing_operator_id is not None and not active_registration(
+                    connection, standing_operator_id, ADMIN_USER_ID
+                ):
+                    raise GoalValidationError(
+                        "The registered operator is inactive or unavailable."
+                    )
                 if (
-                    completion_grant_id is None
+                    (completion_grant_id is None and standing_operator_id is None)
                     or attempt["completion_grant_id"] != completion_grant_id
                     or attempt["run_outcome"] != "unfinished"
                     or attempt["tool"] != "complete_goal"
@@ -1814,10 +1875,10 @@ class GoalAPI(WorkspaceDatabase):
                     raise GoalValidationError(
                         "The tool call does not match this completion."
                     )
-            if completion_grant_id is None:
+            if completion_grant_id is None and standing_operator_id is None:
                 if rationale is not None:
                     raise GoalValidationError(
-                        "A rationale requires a completion grant."
+                        "A rationale requires a recorded registered session or completion grant."
                     )
                 statement = self._statement(confirmation, reference)
                 actor = self._submitter
@@ -1833,6 +1894,9 @@ class GoalAPI(WorkspaceDatabase):
                 decision_fields = {
                     "completion_grant_id": completion_grant_id,
                     "rationale": rationale,
+                    "recorded_by_operator_id": standing_operator_id
+                    if standing_operator_id is not None
+                    else grant["operator_id"],
                 }
             if not isinstance(evidence_ids, (list, tuple)):
                 raise GoalValidationError(
@@ -1890,8 +1954,8 @@ class GoalAPI(WorkspaceDatabase):
             decision_id = connection.execute(
                 """INSERT INTO goal_events (
                     goal_id, revision, kind, actor_user_id, payload, statement_evidence_id,
-                    completion_grant_id, occurred_at, recorded_at
-                ) VALUES (?, ?, 'completion', ?, ?, ?, ?, ?, ?) RETURNING id""",
+                    completion_grant_id, recorded_by_operator_id, occurred_at, recorded_at
+                ) VALUES (?, ?, 'completion', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                 (
                     goal_id,
                     revision,
@@ -1901,6 +1965,7 @@ class GoalAPI(WorkspaceDatabase):
                     else "{}",
                     statement_id,
                     completion_grant_id,
+                    standing_operator_id,
                     timestamp,
                     timestamp,
                 ),

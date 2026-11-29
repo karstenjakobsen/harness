@@ -204,3 +204,16 @@ class OperatorAPI(WorkspaceDatabase):
                 (row["deleted_at"], operator_id),
             )
             return _operator(row)
+
+
+def active_registration(
+    connection: sqlite3.Connection, operator_id: int | None, owner_id: int
+) -> bool:
+    """Shared standing authority check; callers run it in their write transaction."""
+    return (
+        connection.execute(
+            "SELECT 1 FROM operators WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL",
+            (operator_id, owner_id),
+        ).fetchone()
+        is not None
+    )

@@ -25,6 +25,7 @@ from ..database import (
 )
 from ..execution import WorkloadStatus
 from ..nomad_identity import nomad_job_path, normalize_nomad_address
+from .accounts import active_registration
 from .activity import (
     CallReference,
     SkillReference,
@@ -600,8 +601,9 @@ class WorkAPI(WorkspaceDatabase):
         self, db: sqlite3.Connection, attempt_id: str
     ) -> AttemptLaunch | None:
         row = db.execute(
-            """SELECT launch.*, grant.operator_id FROM attempt_launches AS launch
-               JOIN attempt_launch_grants AS grant ON grant.id = launch.grant_id
+            """SELECT launch.*, coalesce(run.standing_operator_id, grant.operator_id) AS operator_id FROM attempt_launches AS launch
+               JOIN operator_runs AS run ON run.id = launch.run_id
+               LEFT JOIN attempt_launch_grants AS grant ON grant.id = launch.grant_id
                WHERE launch.attempt_id = ?""",
             (self._attempt_row_id(db, attempt_id),),
         ).fetchone()
@@ -648,17 +650,23 @@ class WorkAPI(WorkspaceDatabase):
 
         with self._write() as db:
             context = GoalAPI._open_tool_call(db, call)
+            standing = active_registration(
+                db, context["standing_operator_id"], ADMIN_USER_ID
+            )
             grant = active_launch_grant(db, context["launch_grant_id"], ADMIN_USER_ID)
             if (
                 context["tool"] != "launch_attempt"
                 or context["target_attempt_id"] != attempt_id
                 or context["run_outcome"] != "unfinished"
-                or grant is None
-                or grant["attempt_id"] != attempt_id
+                or (
+                    not standing
+                    and (grant is None or grant["attempt_id"] != attempt_id)
+                )
             ):
                 raise WorkAuthorizationError(
-                    "This recorded call requires the exact active attempt launch grant."
+                    "This recorded call requires active registration or the exact active attempt launch grant."
                 )
+            grant_id = grant["id"] if grant is not None else None
             attempt = self._attempt(db, attempt_id)
             self._valid_binding(db, self._item(db, attempt["work_item_id"]))
             binding = self._execution_binding(db, attempt_id)
@@ -682,7 +690,7 @@ class WorkAPI(WorkspaceDatabase):
                     "INSERT INTO attempt_launches(attempt_id,grant_id,run_id,sequence,prepared,admitted_at) VALUES (?,?,?,?,?,?)",
                     (
                         row_id,
-                        grant["id"],
+                        grant_id,
                         call["run_id"],
                         call["sequence"],
                         effective,
@@ -708,7 +716,7 @@ class WorkAPI(WorkspaceDatabase):
             else:
                 db.execute(
                     "INSERT INTO run_call_launches(run_id,sequence,attempt_id,grant_id) VALUES (?,?,?,?)",
-                    (call["run_id"], call["sequence"], row_id, grant["id"]),
+                    (call["run_id"], call["sequence"], row_id, grant_id),
                 )
         # SQLite and Nomad cannot commit atomically. Only this admission's winner
         # may enter the create-capable backend, even after a crash or collection.

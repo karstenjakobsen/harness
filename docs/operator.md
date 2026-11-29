@@ -59,7 +59,7 @@ using the returned evidence IDs, dates and provenance.
 
 ### Plan with versioned skills
 
-Before each `operator ask` session, Harness imports the committed `skills/` tree
+Before each `operator ask` session and standalone named stdio connection, Harness imports the committed `skills/` tree
 from the Harness checkout used by `make setup`. The caller can start in an empty
 workspace. Each skill directory contains a UTF-8 `operator.yaml` and `SKILL.md`.
 The manifest declares `kind: skill`, a stable `id` matching
@@ -84,30 +84,88 @@ checkout is unavailable. The public skill queries raise `SkillValidationError`
 for a malformed ID or revision (HTTP 422) and `SkillNotFoundError` for a valid
 key absent from the owner’s catalog history (HTTP 404). [Seed catalog](../skills)
 
-### Plan from an empty workspace
+### Register once and save goals
 
-The owner enables planning once by issuing one grant:
+In a local single-owner workspace, registration is the owner's approval to use
+all existing operator MCP tools. Start in a fresh workspace after this schema
+change, register once, then select the operator by name:
 
 ```sh
-operator register planner                    # copy the operator ID
-operator goal grant-planning OPERATOR_ID     # copy the grant ID
-operator ask --definition-grant GRANT_ID \
-  "Build me a small Python hello-world script. Save a goal and tell me its ID."
+operator register planner
+operator ask --operator planner "Save a goal for a Python hello-world script and break it down if useful."
 ```
 
-In that one conversation the operator saves a top-level goal with
-`create_goal` and decides whether to add draft children with `create_subgoal`.
-A root alone is a valid plan. Each node is its own recorded call with its own
-retry key. Inspect the result with `operator goal show ROOT_ID --tree` or ask a
-fresh advisory session.
+Use `operator ask --workspace /absolute/path/to/workspace --operator planner`
+when working from another directory. The name must identify exactly one active
+operator owned by the workspace account (`admin`). Unknown, inactive and
+ambiguous names reject startup. Each invocation starts one recorded run bound
+to the numeric registration ID. The MCP subprocess attaches to it, and the CLI
+finishes it with its outcome. Plain `operator ask` remains advisory.
 
-"Once" means the owner issues the grant once. Each later planning conversation
-still selects it with `operator ask --definition-grant GRANT_ID`; plain
-`operator ask` stays advisory. A later session under the same grant can continue
-the plan after an interruption, because the grant covers every goal it saved.
-It cannot add children to owner-created goals or goals saved under another grant.
-After `operator goal withdraw-definition-grant GRANT_ID`, a replacement planning
-grant starts a new plan and cannot extend the old one.
+The named session can call `create_goal`, `create_subgoal`, `revise_goal`,
+`complete_goal` and `launch_attempt`, alongside the recorded read tools. Children
+start as drafts. Completion still requires existing observations and a rationale;
+launch still requires an owner-prepared attempt and runtime configuration. See
+[worker preparation and launch](worker-handoff.md#launch-through-a-recorded-operator-session).
+Harness creates no grants for these sessions. Each saved change retains its
+operator, run and call; grant IDs are null when registration supplied authority.
+Creation retry keys belong to that registration across its runs. Reuse a key and
+identical inputs after uncertain delivery; use a new key for another intended goal.
+
+Local workspace access is the trust boundary: anyone able to start Harness
+against the workspace can select its operator by name. `operator unregister ID`
+withdraws write authority on already-open named sessions. Discovery then hides
+the writes and direct calls, including retries, are denied and audited. Registering
+the same name again creates a different ID and requires a fresh session.
+
+### Connect Kiro over local stdio
+
+After `make setup`, add this entry to `.kiro/settings/mcp.json` in your Kiro
+workspace, replacing both absolute paths. [Kiro configuration reference](https://kiro.dev/docs/mcp/configuration/)
+
+```json
+{
+  "mcpServers": {
+    "harness": {
+      "command": "/absolute/path/to/harness/.venv/bin/python",
+      "args": [
+        "-P", "-m", "harness_mcp.server",
+        "--workspace", "/absolute/path/to/workspace",
+        "--operator", "planner"
+      ],
+      "disabled": false
+    }
+  }
+}
+```
+
+Each connection starts a fresh recorded run and imports the committed skill
+catalog. A clean disconnect finishes that server's run; an abrupt process exit
+can leave it `unfinished`. No grant IDs or run IDs need to be copied. Kiro's own
+tool confirmation settings remain separate from Harness authority. A workspace-only
+stdio connection keeps its existing three goal reads without creating a run.
+
+Programmatic clients can build the same arguments with
+`operator_mcp_arguments(workspace=..., operator_name="planner")`. Python callers
+start named sessions with `GoalAPI(database).start_run(operator_name="planner")`.
+An existing run attaches with `--run-id`; its caller retains lifecycle ownership.
+Named startup cannot be mixed with a run ID or scoped grant flags.
+
+### Use a scoped planning grant
+
+Existing callers can still select a single scoped grant instead of a name:
+
+```sh
+operator goal grant-planning OPERATOR_ID
+operator ask --definition-grant GRANT_ID "Save a goal and a plan."
+```
+
+That session can create roots and draft children only under goals saved by the
+same planning grant. Later sessions selecting the same grant can continue its
+plan. Withdrawal denies old sessions; a replacement grant cannot extend the old
+plan. The run and saved writes retain their exact scoped grant IDs. Named and
+scoped startup are mutually exclusive. Inspect a saved plan with
+`operator goal show ROOT_ID --tree` or ask a fresh advisory session.
 
 ### Delegate subgoal creation
 
@@ -211,6 +269,7 @@ to see when the confirmations arrived and when the target changed. [Command cata
 | Goal CLI and HTTP writes | Local owner writes use the workspace account as `submitted_by` for reports and `recorded_by` for completion. HTTP writes have no established caller and return null for those identities. In message-based creation, Codex drafts the definition and the CLI saves it through `GoalAPI` in the same account. |
 | Account CLI and HTTP endpoints | A numeric user or operator ID selects an existing record. Named registration assigns the owner from `--user` or HTTP `owner_user_id`, defaulting to `admin`. These operations record no separate initiating identity. |
 | Bare `operator register` | Starts Codex sign-in. Named registration creates a workspace operator record. |
+| `operator ask --operator NAME` and named local stdio | Trusted local startup binds a fresh recorded run to the active owner-scoped numeric registration. All existing operator MCP tools use that standing authority, rechecked on every write; grant IDs stay null. |
 | Advisory `operator ask` and MCP | The assistant reads saved goals through the admin-scoped MCP goal tools. History tools require a recorded run and can read across operators in the same workspace. |
 | `operator ask --completion-grant GRANT_ID` | The assistant can also complete the specific subgoal covered by the active grant. Harness derives the registered operator from the grant. |
 | `operator ask --definition-grant GRANT_ID` | The assistant can create top-level goals, create draft children under one parent, plan a tree under goals its planning grant saved, or revise one goal. The run’s bound grant determines the registered operator, permitted action and scope. |

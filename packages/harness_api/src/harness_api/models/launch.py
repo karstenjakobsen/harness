@@ -32,7 +32,7 @@ class AttemptLaunch(TypedDict):
     attempt_id: str
     nomad_address: str
     job_id: str
-    grant_id: int
+    grant_id: int | None
     operator_id: int
     originating_call: CallReference
     admitted_at: str

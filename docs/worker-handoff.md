@@ -213,10 +213,9 @@ see the [archive note](README.md#historical-plans-and-evidence).
 
 ## Launch through a recorded operator session
 
-The owner can delegate launch of one already-prepared attempt. This is separate
+An active registered operator in a named local session can launch an already-prepared attempt. The owner can also delegate launch of one attempt through an explicit scoped grant. This is separate
 from its worker credential, work-item delegation, assignment and completion grants.
-The operator chooses when to launch; Harness checks the exact launch grant and
-current goal revision inside the admission transaction. A launch leaves the goal
+The operator chooses when to launch; Harness checks its standing registration or exact scoped launch grant and current goal revision inside the admission transaction. A launch leaves the goal
 open and creates no artifact or completion decision.
 
 After the preparation above, save an owner-controlled JSON mapping. It contains
@@ -254,6 +253,16 @@ secret bytes. Volume registration, task-user permissions and endpoint/provider
 reachability remain trusted preparation responsibilities. Launch does not
 provision resources, discover credentials or choose another destination.
 
+For a named local session, use the same prepared configuration without issuing
+a launch grant:
+
+```sh
+operator ask --workspace /absolute/path/to/new-workspace --operator Builder \
+  --launch-config /absolute/path/to/new-workspace/launch.json "Launch the prepared report attempt when ready."
+```
+
+Scoped callers can retain the explicit grant workflow:
+
 ```sh
 operator work --workspace /absolute/path/to/new-workspace grant-launch report-1 --operator-id 1
 operator ask --workspace /absolute/path/to/new-workspace --launch-grant GRANT_ID \
@@ -268,7 +277,7 @@ same explicit settings. A programmatic owner starts a recorded run with
 `GoalAPI(database).start_run(launch_grant_id=GRANT_ID)` first. Only one grant can
 bind a run. Withdrawal, unregistration or a stale revision denies later calls;
 a replacement grant needs a fresh run. Advisory sessions record direct denial in
-their run. Standalone sessions reject launch without inventing a run.
+their run. Workspace-only standalone sessions reject launch without inventing a run. Named standalone sessions start their own recorded run; see the [Kiro configuration](operator.md#connect-kiro-over-local-stdio).
 
 The single MCP argument is `launch_attempt(attempt_id)`. Its handler calls
 `WorkAPI(database, launch_configuration=configuration).launch_attempt(attempt_id,
@@ -284,7 +293,7 @@ The structured response separates `launch` from optional current `inspection`:
 | `launch.outcome = confirmed` | Harness saved Nomad's acceptance/retrieval of the original submission. It proves no allocation, worker success or goal completion. |
 | `launch.outcome = rejected` | Nomad definitely rejected that dispatch. Admission remains closed. |
 | `launch.outcome = unknown` | Harness could not save confirmation or definite rejection. This includes process exit after admission but before sending. |
-| `launch.originating_call` | The original recorded run/sequence; the launch also retains attempt, destination, job, exact original grant and operator. |
+| `launch.originating_call` | The original recorded run/sequence; the launch also retains attempt, destination, job, original operator and nullable grant ID (null for standing registration). |
 | `inspection` | Replay's current scheduler observation, separate from the original launch outcome and MCP call delivery/outcome. |
 | `recovered` | A read-only inspection matched the admitted effective-input fingerprint on the job and any inspected allocation. This does not imply worker success. |
 
@@ -302,7 +311,7 @@ when a later read recovers a retained matching job. Replay observations belong
 to the later call and do not rewrite earlier history. Changed prepared inputs
 conflict. Restore the original configuration for inspection through replay; use
 the owner inspection API if staged resources have already been removed. A deliberate
-new execution requires a fresh prepared attempt and grant. There is no automatic
+new execution requires a fresh prepared attempt and current standing registration or a new scoped grant. There is no automatic
 retry loop or reconciler.
 
 

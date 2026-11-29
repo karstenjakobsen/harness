@@ -38,7 +38,19 @@ The first goal in this empty workspace has ID 1 and revision 1. Later commands
 should use the IDs returned by creation. The workspace database is
 `.harness/goals.sqlite3` beneath the working directory. Observations and
 completion are separate owner operations; [the catalog](CATALOG.md) lists them.
-Return to the repository root before running the checks below.
+To let a signed-in assistant save goals in this local workspace, register once
+and select the operator by name:
+
+```sh
+"$operator_cli" register planner
+"$operator_cli" ask --operator planner "Save a goal and break it down if useful."
+```
+
+Registration approves all existing operator MCP tools for named local sessions.
+[Named sessions and Kiro setup](docs/operator.md#register-once-and-save-goals)
+explain the local trust boundary, revocation and recorded calls. Plain
+`operator ask` stays advisory. Use a fresh workspace after an incompatible
+schema change. Return to the repository root before running the checks below.
 
 ## Supported interfaces
 
@@ -55,7 +67,9 @@ Return to the repository root before running the checks below.
 A trusted Python caller can submit prepared worker resources through
 `NomadBackend.start_worker(attempt, runtime_binding)` and use its returned job ID
 with `inspect` and `stop`. Generic `start(run_id, WorkloadSpec)` remains available.
-There is no operator launch tool or automatic resource/credential provisioning.
+The operator's `launch_attempt` tool submits an already-prepared attempt under
+its recorded authority; see the [launch workflow](docs/worker-handoff.md#launch-through-a-recorded-operator-session).
+The owner prepares resources and credentials before launch.
 
 ## Verification
 

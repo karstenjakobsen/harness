@@ -11,10 +11,14 @@ class _LaunchOptions(TypedDict, total=False):
     launch_grant_id: int | None
     launch_config: Path | None
     workspace: Path | None
+    operator_name: str
 
 
 @click.command()
 @click.argument("message", required=False)
+@click.option(
+    "--operator", "operator_name", help="Use an active registered workspace operator."
+)
 @click.option(
     "--trace-file",
     type=click.Path(path_type=Path),
@@ -49,19 +53,29 @@ def ask(
     launch_grant: int | None,
     launch_config: Path | None,
     workspace: Path | None,
+    operator_name: str | None,
 ) -> None:
     """Review goals with Codex."""
     if (
         sum(
             value is not None
-            for value in (completion_grant, definition_grant, launch_grant)
+            for value in (
+                completion_grant,
+                definition_grant,
+                launch_grant,
+                operator_name,
+            )
         )
         > 1
     ):
-        raise click.UsageError("Choose one grant for this session.")
+        raise click.UsageError(
+            "Choose one operator name or one grant for this session."
+        )
     if launch_grant is not None and launch_config is None:
         raise click.UsageError("--launch-grant requires --launch-config.")
     options: _LaunchOptions = {}
+    if operator_name is not None:
+        options["operator_name"] = operator_name
     if launch_grant is not None or launch_config is not None:
         options.update(launch_grant_id=launch_grant, launch_config=launch_config)
     if workspace is not None:

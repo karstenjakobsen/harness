@@ -195,3 +195,75 @@ def test_failed_delegated_transition_rolls_back_decision_and_citations(workspace
     assert api.get_goal(child)["status"] == "active"
     history = api.get_goal_history(child)[0]
     assert history["completion"] is None and history["evidence"] == [report]
+
+
+def test_registered_completion_preserves_citations_and_revokes_retries(workspace):
+    path, api, operators, parent, child, operator_id, report = workspace
+    run = api.start_run(operator_name="Reviewer")["id"]
+    request = {
+        "rationale": "Owner verified the criteria",
+        "evidence_ids": [report["evidence_id"]],
+    }
+
+    def call(goal=child, revision=1):
+        return api.start_tool_call(
+            run, "complete_goal", target_goal_id=goal, target_revision=revision
+        )
+
+    before = api.get_goal_history(child)
+    foreign = api.record_observation(
+        parent, confirmation="Parent evidence", retry_key="parent"
+    )
+    for invalid in (
+        {"evidence_ids": []},
+        {"evidence_ids": [foreign["evidence_id"]]},
+        {"rationale": " "},
+        {"confirmation": "forged"},
+    ):
+        with pytest.raises(GoalValidationError):
+            api.complete_goal(child, 1, call=call(), **(request | invalid))
+    with pytest.raises(GoalValidationError, match="does not match"):
+        api.complete_goal(child, 1, call=call(parent), **request)
+    with pytest.raises(GoalValidationError, match="Stale"):
+        api.complete_goal(child, 2, call=call(child, 2), **request)
+    assert api.get_goal_history(child) == before
+    decision_call = call()
+    decision = api.complete_goal(child, 1, call=decision_call, **request)
+    assert decision["completion_grant_id"] is None
+    assert decision["recorded_by_operator_id"] == operator_id
+    assert decision["evidence_ids"] == [report["evidence_id"]]
+    assert api.get_goal(parent)["status"] == "active"
+    assert api.get_goal_history(child)[0]["evidence"] == [report]
+    assert api.get_run(run)["calls"][-1]["committed_event_id"] == decision["event_id"]
+    assert GoalAPI(path).complete_goal(child, 1, call=call(), **request) == decision
+    operators.unregister_operator(operator_id)
+    operators.register_operator("Reviewer")
+    with pytest.raises(GoalValidationError, match="inactive"):
+        api.complete_goal(child, 1, call=call(), **request)
+    assert api.get_goal_history(child)[0]["completion"] == decision
+
+
+def test_registered_completion_failure_is_atomic(workspace):
+    path, api, _, _, child, _, report = workspace
+    run = api.start_run(operator_name="Reviewer")["id"]
+    call = api.start_tool_call(
+        run, "complete_goal", target_goal_id=child, target_revision=1
+    )
+    before = api.get_goal_history(child)
+    with closing(sqlite3.connect(path, autocommit=True)) as db:
+        db.execute(
+            "CREATE TRIGGER fail_status BEFORE UPDATE OF status ON goals BEGIN SELECT RAISE(ABORT, 'forced'); END"
+        )
+        with pytest.raises(GoalStorageError):
+            api.complete_goal(
+                child,
+                1,
+                call=call,
+                rationale="Verified",
+                evidence_ids=[report["evidence_id"]],
+            )
+        assert db.execute("SELECT count(*) FROM completion_citations").fetchone() == (
+            0,
+        )
+    assert api.get_goal_history(child) == before
+    assert api.get_run(run)["calls"][0]["committed_event_id"] is None

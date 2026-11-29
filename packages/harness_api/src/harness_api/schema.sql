@@ -81,6 +81,7 @@ CREATE TABLE goal_events (
     retry_key TEXT,
     statement_evidence_id INTEGER,
     completion_grant_id INTEGER,
+    recorded_by_operator_id INTEGER REFERENCES operators(id),
     -- Only observations can serve as evidence, and only completions can own citations.
     evidence_id INTEGER AS (CASE WHEN kind = 'observation' THEN id END),
     decision_id INTEGER AS (CASE WHEN kind = 'completion' THEN id END),
@@ -89,8 +90,9 @@ CREATE TABLE goal_events (
     UNIQUE (revision, evidence_id),
     CHECK ((kind = 'message') = (message_role IS NOT NULL)),
     CHECK (kind != 'message' OR actor_user_id IS NULL),
-    CHECK ((statement_evidence_id IS NOT NULL) + (completion_grant_id IS NOT NULL) = (kind = 'completion')),
-    CHECK (completion_grant_id IS NULL OR
+    CHECK ((statement_evidence_id IS NOT NULL) + (completion_grant_id IS NOT NULL OR recorded_by_operator_id IS NOT NULL) = (kind = 'completion')),
+    CHECK (completion_grant_id IS NULL OR recorded_by_operator_id IS NULL),
+    CHECK ((completion_grant_id IS NULL AND recorded_by_operator_id IS NULL) OR
         (actor_user_id IS NULL AND json_type(payload, '$.rationale') IS 'text')),
     FOREIGN KEY (goal_id, completion_grant_id) REFERENCES goal_assignments(goal_id, completion_grant_id),
     FOREIGN KEY (goal_id, statement_evidence_id) REFERENCES goal_events(goal_id, evidence_id),
@@ -126,14 +128,18 @@ CREATE TABLE goal_definition_grants (
     CHECK ((action IN ('create_goal', 'plan_goals')) = (goal_id IS NULL))
 ) STRICT;
 
+-- Creation keys belong to one scoped grant or one stable standing registration.
 CREATE TABLE goal_creation_retries (
-    grant_id INTEGER NOT NULL REFERENCES goal_definition_grants(id),
+    grant_id INTEGER REFERENCES goal_definition_grants(id),
+    operator_id INTEGER REFERENCES operators(id),
     retry_key TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
     goal_id INTEGER NOT NULL UNIQUE REFERENCES goals(id),
     status TEXT NOT NULL CHECK (status IN ('draft', 'active')),
-    PRIMARY KEY (grant_id, retry_key)
-) STRICT, WITHOUT ROWID;
+    CHECK ((grant_id IS NOT NULL) + (operator_id IS NOT NULL) = 1)
+) STRICT;
+CREATE UNIQUE INDEX scoped_creation_retry ON goal_creation_retries(grant_id, retry_key) WHERE grant_id IS NOT NULL;
+CREATE UNIQUE INDEX registered_creation_retry ON goal_creation_retries(operator_id, retry_key) WHERE operator_id IS NOT NULL;
 
 CREATE TABLE work_delegation_grants (
     id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
@@ -145,6 +151,7 @@ CREATE TABLE work_delegation_grants (
 
 CREATE TABLE operator_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
+    standing_operator_id INTEGER REFERENCES operators(id),
     owner_user_id INTEGER NOT NULL REFERENCES users(id),
     completion_grant_id INTEGER REFERENCES goal_assignments(id),
     definition_grant_id INTEGER REFERENCES goal_definition_grants(id)
@@ -157,7 +164,8 @@ CREATE TABLE operator_runs (
         CHECK (outcome IN ('unfinished', 'succeeded', 'failed')),
     CHECK ((outcome = 'unfinished') = (finished_at IS NULL)),
     CHECK ((completion_grant_id IS NOT NULL) + (definition_grant_id IS NOT NULL)
-        + (delegation_grant_id IS NOT NULL) + (launch_grant_id IS NOT NULL) <= 1)
+        + (delegation_grant_id IS NOT NULL) + (launch_grant_id IS NOT NULL)
+        + (standing_operator_id IS NOT NULL) <= 1)
 ) STRICT;
 
 CREATE TABLE run_calls (
@@ -434,11 +442,12 @@ CREATE TABLE attempt_launch_grants (
     withdrawn_at TEXT
 ) STRICT;
 
+-- Nullable launch grant IDs preserve standing registration authority through the original run.
 -- Admission is committed before network I/O. Unknown includes an interrupted
 -- process before sending; it is never permission to dispatch again.
 CREATE TABLE attempt_launches (
     attempt_id INTEGER PRIMARY KEY REFERENCES work_attempt_executions(attempt_id),
-    grant_id INTEGER NOT NULL REFERENCES attempt_launch_grants(id),
+    grant_id INTEGER REFERENCES attempt_launch_grants(id),
     run_id INTEGER NOT NULL,
     sequence INTEGER NOT NULL,
     prepared TEXT NOT NULL CHECK (json_type(prepared) = 'object'),
@@ -451,7 +460,7 @@ CREATE TABLE run_call_launches (
     run_id INTEGER NOT NULL,
     sequence INTEGER NOT NULL,
     attempt_id INTEGER NOT NULL REFERENCES attempt_launches(attempt_id),
-    grant_id INTEGER NOT NULL REFERENCES attempt_launch_grants(id),
+    grant_id INTEGER REFERENCES attempt_launch_grants(id),
     result TEXT CHECK (json_type(result) = 'object'),
     PRIMARY KEY (run_id, sequence),
     FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)
@@ -459,7 +468,7 @@ CREATE TABLE run_call_launches (
 CREATE TRIGGER retain_launch BEFORE DELETE ON attempt_launches
 BEGIN SELECT RAISE(ABORT, 'Launch admission is retained'); END;
 CREATE TRIGGER immutable_launch BEFORE UPDATE ON attempt_launches
-WHEN OLD.attempt_id != NEW.attempt_id OR OLD.grant_id != NEW.grant_id
+WHEN OLD.attempt_id != NEW.attempt_id OR OLD.grant_id IS NOT NEW.grant_id
  OR OLD.run_id != NEW.run_id OR OLD.sequence != NEW.sequence
  OR OLD.prepared != NEW.prepared OR OLD.admitted_at != NEW.admitted_at
  OR OLD.finalized_at IS NOT NULL
@@ -468,7 +477,7 @@ CREATE TRIGGER retain_launch_call BEFORE DELETE ON run_call_launches
 BEGIN SELECT RAISE(ABORT, 'Launch calls are retained'); END;
 CREATE TRIGGER immutable_launch_call BEFORE UPDATE ON run_call_launches
 WHEN OLD.result IS NOT NULL OR OLD.run_id != NEW.run_id OR OLD.sequence != NEW.sequence
- OR OLD.attempt_id != NEW.attempt_id OR OLD.grant_id != NEW.grant_id
+ OR OLD.attempt_id != NEW.attempt_id OR OLD.grant_id IS NOT NEW.grant_id
 BEGIN SELECT RAISE(ABORT, 'Launch call results are immutable'); END;
 
 CREATE TABLE run_call_work_reads (

@@ -57,7 +57,7 @@ call start. The goal's definition, status, and decisions are preserved.
 The revision list remains available at `/goals/{goal_id}/history`.
 
 Follow a `run_id` to `GET /runs/{run_id}`. An advisory run has null operator and
-grant fields. A delegated run identifies the registered operator and exact grant.
+grant fields. A named local run uses mode `delegated` with a stable `operator_id` and null grant fields; a scoped delegated run identifies the operator and exact grant. Operator completion records retain `recorded_by_operator_id` and have `completion_grant_id: null` when registration supplied authority. Original launches likewise retain their operator and originating call with `grant_id: null` for standing authority.
 Work delegation runs retain `delegation_grant_id` in Python, HTTP and MCP;
 that field is null on other runs. Completion runs retain `completion_grant_id` and `granted_goal_id`. A run with
 a creation or revision grant includes `definition_grant` with `id`, `operator_id`,

@@ -19,7 +19,7 @@ from pydantic import Field, ValidationError
 
 from harness_api import (
     DATABASE_PATH,
-    DEFINITION_ACTION_TOOLS,
+    OPERATOR_WRITE_TOOLS,
     AssessmentType,
     CallReference,
     DecisionReference,
@@ -46,6 +46,7 @@ from harness_api import (
     OperatorRun,
     PreparedLaunch,
     RunNotFoundError,
+    SkillCatalogError,
     SkillNotFoundError,
     SkillReference,
     SkillRevision,
@@ -60,17 +61,12 @@ from harness_api import (
     WorkspaceStorageError,
     WorkValidationError,
     read_launch_configuration,
+    read_skill_catalog,
 )
 
 PositiveInteger = Annotated[int, Field(strict=True, gt=0, lt=2**63)]
 HARNESS_TOOLS = get_args(HarnessTool.__value__)
-WRITE_TOOLS = (
-    "complete_goal",
-    "create_goal",
-    "create_subgoal",
-    "revise_goal",
-    "launch_attempt",
-)
+WRITE_TOOLS = OPERATOR_WRITE_TOOLS
 HISTORY_TOOLS = ("get_goal_activity", "get_run")
 SKILL_TOOLS = ("list_skills", "read_skill")
 WORK_READ_TOOLS = ("get_goal_work", "inspect_attempt_execution", "read_work_artifact")
@@ -259,16 +255,11 @@ class HarnessServer(FastMCP):
 
     async def list_tools(self) -> list[Tool]:
         tools = []
-        action = (
-            self._api.get_run_write_action(self._run_id)
+        authorized = (
+            self._api.get_run_write_tools(self._run_id)
             if self._run_id is not None
-            else None
+            else ()
         )
-        authorized: tuple[str, ...] = ()
-        if action in DEFINITION_ACTION_TOOLS:
-            authorized = DEFINITION_ACTION_TOOLS[action]
-        elif action is not None:
-            authorized = (action,)
         for tool in await super().list_tools():
             if tool.name in WORK_READ_TOOLS and self._run_id is None:
                 continue
@@ -371,6 +362,10 @@ def create_server(
             or run["outcome"] != "unfinished"
         ):
             raise GoalValidationError("The run does not match this session.")
+    if completion_grant_id is not None:
+        api.get_completion_grant(completion_grant_id)
+    if definition_grant_id is not None:
+        api.get_definition_grant(definition_grant_id)
     server = HarnessServer(api, run_id)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -478,8 +473,7 @@ def create_server(
             artifact_id, call=server.audited_invocation().call
         )
 
-    if completion_grant_id is not None:
-        grant = api.get_completion_grant(completion_grant_id)
+    if run_id is not None:
 
         @server.tool(
             annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True)
@@ -490,108 +484,102 @@ def create_server(
             evidence_ids: list[PositiveInteger],
             rationale: str,
         ) -> DelegatedCompletion:
-            """Complete the assigned subgoal using existing evidence when you judge it sufficient."""
+            """Complete an authorized goal using existing observations when you judge them sufficient."""
             return api.complete_goal(
                 goal_id,
                 expected_revision,
-                completion_grant_id=grant["id"],
+                completion_grant_id=completion_grant_id,
                 evidence_ids=evidence_ids,
                 rationale=rationale,
                 call=server.audited_invocation().call,
             )
 
-    if definition_grant_id is not None:
-        definition_grant = api.get_definition_grant(definition_grant_id)
-        granted_tools = DEFINITION_ACTION_TOOLS[definition_grant["action"]]
-        if "create_goal" in granted_tools:
+    if run_id is not None:
 
-            @server.tool(
-                annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True)
+        @server.tool(
+            annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True)
+        )
+        def create_goal(
+            title: str,
+            retry_key: str,
+            status: GoalCreationStatus = "draft",
+            desired_outcome: str | None = None,
+            duration: GoalDuration | None = None,
+            duration_days: PositiveInteger | None = None,
+            assessment_type: AssessmentType | None = None,
+            success_criteria: str | None = None,
+            measurement_plan: str | None = None,
+            target_distinct_dates: PositiveInteger | None = None,
+            window_start: str | None = None,
+        ) -> DelegatedGoalResult:
+            """Save one top-level goal definition. Reuse the same key and input to retry."""
+            invocation = server.audited_invocation()
+            return api.create_delegated_goal(
+                title,
+                call=invocation.call,
+                retry_key=retry_key,
+                status=status,
+                **_definition_fields(invocation, locals()),
             )
-            def create_goal(
-                title: str,
-                retry_key: str,
-                status: GoalCreationStatus = "draft",
-                desired_outcome: str | None = None,
-                duration: GoalDuration | None = None,
-                duration_days: PositiveInteger | None = None,
-                assessment_type: AssessmentType | None = None,
-                success_criteria: str | None = None,
-                measurement_plan: str | None = None,
-                target_distinct_dates: PositiveInteger | None = None,
-                window_start: str | None = None,
-            ) -> DelegatedGoalResult:
-                """Save one top-level goal definition. Reuse the same key and input to retry."""
-                invocation = server.audited_invocation()
-                return api.create_delegated_goal(
-                    title,
-                    call=invocation.call,
-                    retry_key=retry_key,
-                    status=status,
-                    **_definition_fields(invocation, locals()),
-                )
 
-        if "create_subgoal" in granted_tools:
-
-            @server.tool(
-                annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True)
+        @server.tool(
+            annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True)
+        )
+        def create_subgoal(
+            parent_goal_id: PositiveInteger,
+            expected_parent_revision: PositiveInteger,
+            retry_key: str,
+            title: str,
+            success_criteria: str,
+            desired_outcome: str | None = None,
+            duration: GoalDuration | None = None,
+            duration_days: PositiveInteger | None = None,
+            assessment_type: AssessmentType | None = None,
+            measurement_plan: str | None = None,
+            target_distinct_dates: PositiveInteger | None = None,
+            window_start: str | None = None,
+        ) -> DelegatedGoalResult:
+            """Save one draft child under an authorized parent. Reuse the key for an identical retry."""
+            invocation = server.audited_invocation()
+            return api.create_delegated_subgoal(
+                parent_goal_id,
+                expected_parent_revision,
+                title,
+                call=invocation.call,
+                retry_key=retry_key,
+                **_definition_fields(invocation, locals()),
             )
-            def create_subgoal(
-                parent_goal_id: PositiveInteger,
-                expected_parent_revision: PositiveInteger,
-                retry_key: str,
-                title: str,
-                success_criteria: str,
-                desired_outcome: str | None = None,
-                duration: GoalDuration | None = None,
-                duration_days: PositiveInteger | None = None,
-                assessment_type: AssessmentType | None = None,
-                measurement_plan: str | None = None,
-                target_distinct_dates: PositiveInteger | None = None,
-                window_start: str | None = None,
-            ) -> DelegatedGoalResult:
-                """Save one draft child under a parent this grant covers. Reuse the key for an identical retry."""
-                invocation = server.audited_invocation()
-                return api.create_delegated_subgoal(
-                    parent_goal_id,
-                    expected_parent_revision,
-                    title,
-                    call=invocation.call,
-                    retry_key=retry_key,
-                    **_definition_fields(invocation, locals()),
-                )
 
-        if "revise_goal" in granted_tools:
-
-            @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
-            def revise_goal(
-                goal_id: PositiveInteger,
-                expected_revision: PositiveInteger,
-                title: str | None = None,
-                desired_outcome: str | None = None,
-                duration: GoalDuration | None = None,
-                duration_days: PositiveInteger | None = None,
-                assessment_type: AssessmentType | None = None,
-                success_criteria: str | None = None,
-                measurement_plan: str | None = None,
-                target_distinct_dates: PositiveInteger | None = None,
-                window_start: str | None = None,
-            ) -> DelegatedGoalResult:
-                """Revise the granted goal. Omit fields to preserve them or send null to clear a nullable definition field."""
-                invocation = server.audited_invocation()
-                return api.revise_delegated_goal(
-                    goal_id,
-                    expected_revision,
-                    call=invocation.call,
-                    title=title,
-                    **_definition_fields(invocation, locals()),
-                )
+        @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+        def revise_goal(
+            goal_id: PositiveInteger,
+            expected_revision: PositiveInteger,
+            title: str | None = None,
+            desired_outcome: str | None = None,
+            duration: GoalDuration | None = None,
+            duration_days: PositiveInteger | None = None,
+            assessment_type: AssessmentType | None = None,
+            success_criteria: str | None = None,
+            measurement_plan: str | None = None,
+            target_distinct_dates: PositiveInteger | None = None,
+            window_start: str | None = None,
+        ) -> DelegatedGoalResult:
+            """Revise an authorized goal. Omit fields to preserve them or send null to clear a nullable definition field."""
+            invocation = server.audited_invocation()
+            return api.revise_delegated_goal(
+                goal_id,
+                expected_revision,
+                call=invocation.call,
+                title=title,
+                **_definition_fields(invocation, locals()),
+            )
 
     return server
 
 
 def main() -> None:
     parser = ArgumentParser(description="Serve workspace operations over MCP stdio.")
+    parser.add_argument("--operator", dest="operator_name")
     parser.add_argument("--completion-grant", type=int)
     parser.add_argument("--definition-grant", type=int)
     parser.add_argument("--run-id", type=int)
@@ -599,25 +587,55 @@ def main() -> None:
     parser.add_argument("--launch-config", type=Path)
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     args = parser.parse_args()
+    own_run = None
     try:
+        api = GoalAPI(args.workspace / DATABASE_PATH, local_owner=False)
+        if args.operator_name is not None and any(
+            value is not None
+            for value in (
+                args.run_id,
+                args.completion_grant,
+                args.definition_grant,
+                args.launch_grant,
+            )
+        ):
+            raise GoalValidationError(
+                "Choose an operator name or an attached/grant-bound run."
+            )
+        configuration = (
+            read_launch_configuration(args.launch_config)
+            if args.launch_config
+            else None
+        )
+        if args.operator_name is not None:
+            api.skills.import_catalog(read_skill_catalog())
+            own_run = api.start_run(operator_name=args.operator_name)["id"]
+            args.run_id = own_run
         server = create_server(
-            GoalAPI(args.workspace / DATABASE_PATH, local_owner=False),
+            api,
             args.completion_grant,
             run_id=args.run_id,
             definition_grant_id=args.definition_grant,
             launch_grant_id=args.launch_grant,
-            launch_configuration=read_launch_configuration(args.launch_config)
-            if args.launch_config
-            else None,
+            launch_configuration=configuration,
         )
     except (
         LaunchPreparationError,
+        SkillCatalogError,
         GoalValidationError,
         RunNotFoundError,
         WorkspaceStorageError,
     ) as error:
         parser.exit(1, f"harness_mcp: {error}\n")
-    server.run(transport="stdio")
+    try:
+        server.run(transport="stdio")
+    except BaseException:
+        if own_run is not None:
+            api.finish_run(own_run, "failed")
+        raise
+    else:
+        if own_run is not None:
+            api.finish_run(own_run, "succeeded")
 
 
 if __name__ == "__main__":

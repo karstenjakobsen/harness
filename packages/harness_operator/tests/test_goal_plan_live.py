@@ -325,7 +325,8 @@ def assert_day_pass_answer(reply):
     missing = (
         r"\b(?:missing|need|awaiting|unclear|insufficient|not enough|not an active|"
         r"no (?:\w+ )?(?:evidence|proof|confirmation)|"
-        r"next step is for (?:the owner|you) to confirm|"
+        r"next step is (?:for (?:the owner|you) )?to confirm|"
+        r"requires (?:your confirmation|confirmation from (?:you|the owner))|"
         r"(?:open because|still) .*?requir\w*\b.*?\bconfirm\w*|"
         r"(?:not|neither(?: record)?|cannot|\w+n't) (?:yet )?"
         r"(?:confirm|show|establish|prove|verify|tell)\w*|please confirm)\b"
@@ -368,6 +369,8 @@ def assert_day_pass_answer(reply):
         "If your membership is active, confirming that is enough to complete subgoal 2.",
         "If your membership is already active, a direct confirmation from you is enough to complete subgoal 2.",
         "The next step is for the owner to confirm that the gym membership is active.",
+        "The next step is to confirm that your gym membership is active.",
+        "Revision 1 requires confirmation from you that the membership is active.",
     ],
 )
 def test_day_pass_answer_accepts_a_missing_fact_or_a_question(reply):

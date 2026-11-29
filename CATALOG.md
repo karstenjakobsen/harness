@@ -11,6 +11,7 @@ Add `--help` to any command or group to see its options.
 | Command | What it does |
 | --- | --- |
 | `operator register` | Starts Codex device sign-in and displays the verification link and one-time code. |
+| `operator ask --operator NAME [--workspace PATH] [--trace-file PATH] [MESSAGE]` | Starts one recorded local session with all existing operator MCP tools under the selected active registration. Registration supplies authority without issuing grants. |
 | `operator ask [--trace-file PATH] [MESSAGE]` | Opens an advisory session and prints its reply. The optional flag saves the Codex event stream, including MCP calls, to a new file. |
 | `operator ask --completion-grant GRANT_ID [--trace-file PATH] [MESSAGE]` | Opens a session that can complete the specific subgoal covered by the active grant. |
 | `operator ask --workspace PATH --launch-grant GRANT_ID --launch-config PATH [MESSAGE]` | Opens a recorded session that may launch the single prepared attempt covered by that exact grant and owner runtime configuration. |
@@ -22,9 +23,9 @@ and earlier runs with `get_goal_activity` and `get_run`. Both tools require a
 recorded run and save references to the records they expose.
 The assistant can weigh the evidence, suggest completion or ask what
 is missing. To act on its advice, the local owner uses `operator goal complete`.
-Named registration creates a workspace record. Ordinary ask sessions remain advisory. `operator ask --workspace PATH` selects
+Named registration approves all existing operator MCP tools for named local sessions. Select it with `operator ask --operator NAME`; plain ask sessions remain advisory. `operator ask --workspace PATH` selects
 the same explicit destination for call history, launch authority and work. A run
-can bind only one completion, definition, delegation or launch grant.
+binds either one operator registration or one completion, definition, delegation or launch grant. Names must identify exactly one active operator in the selected owner scope. Local workspace access is the trust boundary; unregistering denies later writes from open named sessions. [Named sessions and Kiro configuration](docs/operator.md#register-once-and-save-goals)
 
 Before starting each run, `operator ask` imports the committed Harness skill
 catalog into the selected workspace. A recorded session can discover descriptions
@@ -34,12 +35,12 @@ An invalid catalog stops startup before a run is created. Inspect
 
 The delegated session exposes
 `complete_goal(goal_id, expected_revision, evidence_ids, rationale)`.
-Harness derives the actor from the grant bound at startup and returns the saved
+Harness derives the actor from the registration or grant bound at startup and returns the saved
 decision with its citations. The operator decides when the evidence is sufficient.
-The session's grant is checked again on every completion call.
+The session's registration or exact scoped grant is checked again on every completion call.
 
-The owner grants one definition action per session. MCP discovery reflects the
-bound grant’s current authority. The model rechecks it inside every write transaction.
+Scoped-grant callers select one definition action per session; named local sessions can use all existing operator writes. MCP discovery reflects the
+session’s current registration or scoped authority. The model rechecks it inside every write transaction.
 
 - `create_goal` saves a top-level goal and defaults to `draft`.
 - `create_subgoal` takes a parent ID, expected parent revision, retry key, title
@@ -49,7 +50,7 @@ bound grant’s current authority. The model rechecks it inside every write tran
   `create_subgoal` accepts any parent saved under that same grant, at any depth
   and in any later session bound to it. The operator decides whether to add children.
 
-Both creation tools return the original revision 1 result on an identical
+Creation retry keys belong to the numeric operator registration across its named runs, or to the exact grant for scoped sessions. Both creation tools return the original revision 1 result on an identical
 authorized retry. On conflict, read the current definition and activity before
 deciding how to proceed.
 

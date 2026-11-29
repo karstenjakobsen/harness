@@ -39,6 +39,13 @@ DEFINITION_ACTION_TOOLS: dict[DefinitionAction, tuple[HarnessTool, ...]] = {
     "revise_goal": ("revise_goal",),
     "plan_goals": ("create_goal", "create_subgoal"),
 }
+OPERATOR_WRITE_TOOLS: tuple[HarnessTool, ...] = (
+    "complete_goal",
+    "create_goal",
+    "create_subgoal",
+    "revise_goal",
+    "launch_attempt",
+)
 type RunOutcome = Literal["unfinished", "succeeded", "failed"]
 type CallOutcome = Literal["unfinished", "returned", "denied", "failed"]
 type CallRelationship = Literal[
@@ -262,7 +269,7 @@ class RunNotFoundError(LookupError):
 def run_row(connection: sqlite3.Connection, run_id: int, owner_id: int) -> sqlite3.Row:
     row = connection.execute(
         """
-        SELECT run.*, coalesce(grant.operator_id, definition.operator_id, delegation.operator_id, launch.operator_id) AS operator_id,
+        SELECT run.*, coalesce(run.standing_operator_id, grant.operator_id, definition.operator_id, delegation.operator_id, launch.operator_id) AS operator_id,
                coalesce(grant.goal_id, delegation.goal_id) AS granted_goal_id, definition.action AS definition_action,
                definition.goal_id AS definition_goal_id
         FROM operator_runs AS run
@@ -455,7 +462,7 @@ def run_calls(
                    run.launch_grant_id, launched.result AS launch_result,
                    original.run_id AS origin_run, original.sequence AS origin_sequence, original.outcome AS launch_outcome,
                    original.grant_id AS origin_grant, original.admitted_at,
-                   original.finalized_at AS launch_finalized, origin_grant.operator_id AS launch_operator,
+                   original.finalized_at AS launch_finalized, coalesce(origin_run.standing_operator_id, origin_grant.operator_id) AS launch_operator,
                    execution.nomad_address AS launch_address, execution.job_key AS launch_job, review.result AS work_read_result
             FROM run_calls AS call LEFT JOIN run_call_revisions AS link USING (run_id, sequence)
             LEFT JOIN run_call_work_items AS work USING (run_id, sequence)
@@ -463,6 +470,7 @@ def run_calls(
             LEFT JOIN work_attempts AS resolved ON resolved.id = call.resolved_attempt_id
             LEFT JOIN run_call_launches AS launched USING (run_id, sequence)
             LEFT JOIN attempt_launches AS original ON original.attempt_id = launched.attempt_id
+            LEFT JOIN operator_runs AS origin_run ON origin_run.id = original.run_id
             LEFT JOIN attempt_launch_grants AS origin_grant ON origin_grant.id = original.grant_id
             LEFT JOIN work_attempt_executions AS execution ON execution.attempt_id = original.attempt_id
             LEFT JOIN run_call_work_reads AS review USING (run_id, sequence)

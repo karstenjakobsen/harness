@@ -11,6 +11,7 @@ from .models.accounts import (
 )
 from .models.activity import (
     DEFINITION_ACTION_TOOLS,
+    OPERATOR_WRITE_TOOLS,
     CallReference,
     DecisionReference,
     DefinitionGrant,
@@ -110,6 +111,7 @@ __all__ = [
     "DEFINITION_ACTION_TOOLS",
     "MAX_ARTIFACT_BYTES",
     "MAX_INLINE_ARTIFACT_BYTES",
+    "OPERATOR_WRITE_TOOLS",
     "AccountConflictError",
     "AccountNotFoundError",
     "AccountValidationError",
