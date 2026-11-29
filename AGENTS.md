@@ -1,8 +1,14 @@
 # Harness engineering guidelines
 
-- Read the [terminology and attribution rules](TERMINOLOGY.md) and the [command catalog](CATALOG.md). And update accordingly if you make changes to source. 
-- Follow the active [Phase 2 plan](docs/phase2/phase2.md) and complete its [prerequisite checklist](docs/phase2/PHASE2_DECOUPLING_TODO.md) before the [Slice 11 experiment](docs/phase2/SLICE11.md). Earlier slice documents and evidence are archived in `docs/phase1/`.
-- During Phase 2, Harness prepares attempts and serves worker MCP. We launch workloads ourselves by rendering Jinja and submitting the job directly to Nomad.
+- Read the [terminology and attribution rules](TERMINOLOGY.md) and the [command catalog](CATALOG.md).
+- Use the [worker handoff](docs/worker-handoff.md) and [local Nomad](docs/local-nomad.md) guides for supported procedures. Historical plans and evidence run at their recorded revisions; see the [archive note](docs/README.md). Preserve every existing evidence script and capture unchanged.
+- Nomad acceptance uses a disposable checkout. Require `infra/nomad/cluster.sh assert-down` and free reserved ports before startup. Leave an existing developer cluster running and report the prerequisite. `make nomad-down` deletes its cluster data volume: clean up only resources created by the acceptance run, including a partial start, and never run teardown after a failed preflight.
+
+## Documentation
+
+Document each change where its reader will look for it. Update `README.md` for installation, first use or top-level navigation, and `AGENTS.md` for lasting engineering rules or architectural boundaries. Put command changes in `CATALOG.md`, new or revised domain terms in `TERMINOLOGY.md`, and API behavior in the relevant guide.
+
+Keep slice numbers, progress, acceptance results and handoff notes in the slice documents. When writing a TODO, name a documentation update only if the change affects that document’s readers. A slice can ship with no root Markdown edits.
 
 ## API and adapter boundaries
 
@@ -23,7 +29,6 @@ Use `OperatorAPI.unregister_operator(operator_id)` as the reference operation. C
 - For evidence writes, derive the submitter from caller context the application can establish. Preserve the requester and observer separately when known and mark unknown attribution explicitly. [Identity and attribution](TERMINOLOGY.md#identity-and-attribution)
 - Make related writes atomic. Where a caller acts on a specific revision, check it inside the write transaction. Define what happens on retry.
 - For delegated writes, derive the registered operator and grant from the trusted session. Require an explicit grant for the requested action. An assignment records responsibility on its own. Recheck the exact grant, target and revision inside the public model operation, including on retry. For completion, validate the cited observations and save the decision maker, rationale, citations and status change together. Preserve each observation’s original attribution.
-- Update TERMINOLOGY.md when appropriate
 
 ## Schema changes
 
@@ -35,7 +40,7 @@ The local POC uses one unversioned SQLite [schema.sql](packages/harness_api/src/
 - Prefer a temporary SQLite database, real files, and small fixtures. If a test needs a chain of mocks or knowledge of private calls, simplify the production code. Introduce a narrow seam only for the dependency that needs control, such as a clock or an external service.
 - Test domain rules once in the model. Use focused adapter tests for argument mapping, response shapes, error handling, and destination selection. Add an end-to-end test when the risk lies in how components connect.
 - For operator acceptance tests, populate an isolated workspace through the CLI. Check the tool call and structured result when retrieval matters. Check the facts in the final answer while allowing natural variations in wording.
-- For a new delegated action, test the authority boundary directly. Cover a valid grant, an out-of-scope target, an assignment without a grant, and a grant withdrawn after session start. Regrant the action and verify the old session is still denied. Verify denied writes and failed transactions leave history intact. At MCP, check both tool discovery and direct invocation from an advisory session.
+- For a new delegated action, test the authority boundary directly. Cover a valid grant, an out-of-scope target, an assignment without a grant, and a grant withdrawn after session start. Regrant the action and verify the old session is still denied. Verify denied writes and failed transactions leave history intact. When the action is exposed through MCP, check both tool discovery and direct invocation from an advisory session.
 - Test discretion with the same open-ended request before and after stronger evidence arrives. Inspect the live trace and saved state for both outcomes. The first turn may seek clarification while the goal stays open. The second can exercise the delegated action. [Slice 3 acceptance](docs/phase1/SLICE3_TODO.md#acceptance)
 - Run `make check` and `make test` for code changes. Run the signed-in `make test-live` when the slice affects live operator behavior. Report live results separately and identify any check that could not run.
 - After completing each `SLICE<N>_TODO.md`, create and run `SLICE<N>_EVIDENCE.sh` in the same phase directory to verify the slice’s acceptance criteria. Capture the run’s output in `SLICE<N>_EVIDENCE.md` alongside it, using the same slice number for all three files. [Slice 7 script](docs/phase1/SLICE7_EVIDENCE.sh) · [Captured output](docs/phase1/SLICE7_EVIDENCE.md)

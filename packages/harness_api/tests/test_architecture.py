@@ -63,6 +63,7 @@ def test_production_import_boundaries():
             paths = [
                 root / "database.py",
                 root / "skill_source.py",
+                root / "nomad_worker.py",
                 *(root / "models").rglob("*.py"),
             ]
         else:

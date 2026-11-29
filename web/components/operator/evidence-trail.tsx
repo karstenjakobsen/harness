@@ -1,6 +1,7 @@
+import Link from 'next/link'
 import { ChevronDown } from 'lucide-react'
 import type { TrailItem } from '@/lib/operator/project'
-import { clock } from '@/lib/operator/format'
+import { clock, utcClock } from '@/lib/operator/format'
 import { cn } from '@/lib/utils'
 import { Evidence } from './home-view'
 
@@ -65,8 +66,9 @@ function Row({ item, highlight, dot }: { item: TrailItem; highlight: boolean; do
     <>
       <span className="flex items-baseline gap-2">
         <span className="font-mono text-[11px] text-muted-foreground">
-          {clock(item.at)} · #{item.seq}
+          {item.ref ? `${utcClock(item.at, true)} · ${item.ref}` : `${clock(item.at)} · #${item.seq}`}
         </span>
+        {item.actor ? <span className="text-[11px] font-medium text-foreground">{item.actor}</span> : null}
         {item.kind === 'change' ? (
           <span className="rounded bg-secondary px-1.5 text-[11px] font-medium text-foreground">change</span>
         ) : null}
@@ -77,6 +79,11 @@ function Row({ item, highlight, dot }: { item: TrailItem; highlight: boolean; do
       {item.detail ? <span className="text-pretty text-sm leading-relaxed text-muted-foreground">{item.detail}</span> : null}
     </>
   )
+  const link = item.link ? (
+    <Link href={item.link.href} className="mt-1 self-start text-xs underline underline-offset-4">
+      {item.link.label}
+    </Link>
+  ) : null
   return (
     <div id={`e-${item.seq}`} className={cn('relative scroll-mt-24 py-2.5', highlight && 'rounded-lg')}>
       {dot ? (
@@ -90,7 +97,7 @@ function Row({ item, highlight, dot }: { item: TrailItem; highlight: boolean; do
       ) : null}
       {highlight ? (
         <span className="mb-1 inline-block rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-foreground">
-          The outcome is decided by this event
+          {item.ref ? 'The status is decided by this record' : 'The outcome is decided by this event'}
         </span>
       ) : null}
       {hasEvidence ? (
@@ -105,9 +112,13 @@ function Row({ item, highlight, dot }: { item: TrailItem; highlight: boolean; do
           <div className="pt-1">
             <Evidence command={item.command} output={item.output} />
           </div>
+          {link}
         </details>
       ) : (
-        <div className="flex flex-col gap-1">{body}</div>
+        <div className="flex flex-col gap-1">
+          {body}
+          {link}
+        </div>
       )}
     </div>
   )

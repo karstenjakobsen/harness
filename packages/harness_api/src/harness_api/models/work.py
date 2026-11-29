@@ -6,24 +6,66 @@ import re
 import secrets
 import sqlite3
 import stat
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import asdict, dataclass
 from hashlib import sha256
+from http.client import HTTPException
 from pathlib import Path, PurePosixPath
-from typing import Literal, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypedDict, cast
+from urllib.error import HTTPError
 
 from ..database import (
     ADMIN_USER_ID,
+    DATABASE_PATH,
     WorkspaceDatabase,
     WorkspaceStorageError,
     utc_timestamp,
 )
-from .activity import SkillReference
+from ..execution import WorkloadStatus
+from ..nomad_identity import nomad_job_path, normalize_nomad_address
+from .activity import (
+    CallReference,
+    SkillReference,
+    work_read_reference,
+)
 from .goals import Goal, GoalAPI
+from .launch import (
+    AttemptLaunch,
+    LaunchGrant,
+    LaunchPreparationError,
+    LaunchResult,
+    PreparedLaunch,
+    active_launch_grant,
+)
 from .skills import SkillRevision, SkillSummary, is_skill_id
+from .work_delegation import WorkDelegationGrant, active_delegation_grant
 
 MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
+MAX_INLINE_ARTIFACT_BYTES = 64 * 1024
+
+# A delegated worker chooses from the owner's current catalog. Explicit owner
+# assignments retain their pinned revisions, including historical revisions.
+WORKER_SKILL_SCOPE = """
+FROM skill_revisions AS snapshot
+LEFT JOIN work_item_skills AS assigned
+    ON assigned.snapshot_id = snapshot.id AND assigned.work_item_id = :work_item_id
+WHERE snapshot.owner_user_id = :owner AND (
+    assigned.work_item_id IS NOT NULL OR (
+        snapshot.discoverable = 1 AND EXISTS (
+            SELECT 1 FROM work_delegations WHERE work_item_id = :work_item_id
+        )
+    )
+)
+"""
+
+
+class WorkspaceInput(TypedDict):
+    """Requested input only; accepting it authorizes no repository access."""
+
+    source_path: str | None
+    base_sha: str | None
 
 
 class WorkItem(TypedDict):
@@ -37,6 +79,8 @@ class WorkItem(TypedDict):
     source_path: str | None
     base_sha: str | None
     created_at: str
+    delegation_grant_id: NotRequired[int]
+    committing_call: NotRequired[CallReference]
 
 
 class WorkAttempt(TypedDict):
@@ -61,6 +105,21 @@ class AttemptGrant(TypedDict):
     revoked_at: str | None
 
 
+class AttemptExecutionBinding(TypedDict):
+    attempt_id: str
+    nomad_address: str
+    job_id: str
+    bound_at: str
+
+
+class AttemptExecutionInspection(TypedDict):
+    attempt_id: str
+    binding: AttemptExecutionBinding | None
+    availability: Literal["unbound", "observed", "missing", "unavailable"]
+    status: WorkloadStatus | None
+    error: str | None
+
+
 class WorkArtifact(TypedDict):
     id: int
     attempt_id: str
@@ -74,6 +133,45 @@ class WorkArtifact(TypedDict):
     size_bytes: int
     base_sha: str | None
     created_at: str
+
+
+class WorkReviewAttempt(TypedDict):
+    id: str
+    work_item_id: int
+    created_at: str
+    artifact: WorkArtifact | None
+
+
+class WorkReviewItem(TypedDict):
+    id: int
+    goal_id: int
+    goal_revision: int
+    operator_id: int
+    brief: str
+    skills: list[SkillReference]
+    created_at: str
+    attempts: list[WorkReviewAttempt]
+
+
+class GoalWork(TypedDict):
+    goal_id: int
+    current_revision: int
+    items: list[WorkReviewItem]
+
+
+class WorkArtifactContent(TypedDict):
+    artifact: WorkArtifact
+    content_status: Literal["available", "too_large", "not_utf8"]
+    encoding: Literal["utf-8"] | None
+    text: str | None
+    bytes_returned: int
+
+
+class WorkExecutionReview(TypedDict):
+    attempt_id: str
+    observed_at: str
+    launch: AttemptLaunch | None
+    inspection: AttemptExecutionInspection
 
 
 class WorkBrief(TypedDict):
@@ -115,8 +213,12 @@ class WorkConflictError(RuntimeError):
     """An immutable identity or saved outcome conflicts with the request."""
 
 
+class LaunchConflictError(WorkConflictError):
+    """An admitted dispatch found a retained job with conflicting ownership or inputs."""
+
+
 class WorkAuthorizationError(RuntimeError):
-    """The exact worker credential does not currently authorize this operation."""
+    """The exact grant or credential does not authorize this operation."""
 
 
 class WorkStorageError(WorkspaceStorageError):
@@ -135,7 +237,27 @@ def _text(value: str, label: str) -> str:
     return value.strip()
 
 
-def _attempt_id(value: str) -> str:
+def _workspace_input(
+    source_path: Path | str | None, base_sha: str | None
+) -> WorkspaceInput:
+    if source_path is None and base_sha is not None:
+        raise WorkValidationError("A base SHA requires a source path.")
+    if source_path is not None:
+        if not isinstance(source_path, (str, Path)) or not str(source_path).strip():
+            raise WorkValidationError("A source path is required.")
+        if (
+            not isinstance(base_sha, str)
+            or re.fullmatch(r"[0-9a-f]{40}", base_sha) is None
+        ):
+            raise WorkValidationError(
+                "A source checkout requires a full Git commit SHA."
+            )
+        source_path = os.path.abspath(source_path)
+    return WorkspaceInput(source_path=source_path, base_sha=base_sha)
+
+
+def validate_attempt_id(value: str) -> str:
+    """Require the workspace's canonical work-attempt identifier."""
     if not isinstance(value, str) or not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value
     ):
@@ -259,6 +381,391 @@ class WorkAPI(WorkspaceDatabase):
 
     storage_error = WorkStorageError
 
+    def __init__(
+        self,
+        path: Path | str = DATABASE_PATH,
+        *,
+        launch_configuration: Mapping[str, PreparedLaunch] | None = None,
+    ) -> None:
+        super().__init__(path)
+        self._launch_configuration = deepcopy(dict(launch_configuration or {}))
+
+    @contextmanager
+    def _review_transaction(
+        self, call: CallReference | None
+    ) -> Generator[sqlite3.Connection]:
+        """Only recorded reads reserve a writer for their immutable audit reference."""
+        if call is not None:
+            with self._write() as db:
+                yield db
+        else:
+            with self._connection("ro") as db:
+                db.execute("BEGIN")
+                yield db
+
+    @staticmethod
+    def _review_call(
+        db: sqlite3.Connection, call: CallReference | None, tool: str, target: int | str
+    ) -> None:
+        if call is None:
+            return
+        context = GoalAPI._open_tool_call(db, call)
+        field = {
+            "get_goal_work": "target_goal_id",
+            "inspect_attempt_execution": "target_attempt_id",
+            "read_work_artifact": "target_artifact_id",
+        }[tool]
+        if (
+            context["run_outcome"] != "unfinished"
+            or context["tool"] != tool
+            or context[field] != target
+        ):
+            raise WorkAuthorizationError(
+                "The recorded review call does not match this action and target."
+            )
+
+    @staticmethod
+    def _save_review(
+        db: sqlite3.Connection,
+        call: CallReference | None,
+        goal_id: int,
+        result: Mapping[str, Any],
+    ) -> None:
+        if call is None:
+            return
+        value = json.dumps(work_read_reference(result), sort_keys=True)
+        previous = db.execute(
+            "SELECT result FROM run_call_work_reads WHERE run_id = ? AND sequence = ?",
+            (call["run_id"], call["sequence"]),
+        ).fetchone()
+        if previous is not None:
+            raise WorkConflictError(
+                "A recorded read already exposed its result; use a new invocation."
+            )
+        db.execute(
+            "INSERT INTO run_call_work_reads(run_id,sequence,goal_id,result) VALUES (?,?,?,?)",
+            (call["run_id"], call["sequence"], goal_id, value),
+        )
+
+    def get_goal_work(
+        self, goal_id: int, *, call: CallReference | None = None
+    ) -> GoalWork:
+        """Discover immutable briefs and exact attempt/artifact identities, without scheduler I/O."""
+        with self._review_transaction(call) as db:
+            self._review_call(db, call, "get_goal_work", goal_id)
+            self._owner_goal(db, goal_id)
+            revision = db.execute(
+                "SELECT max(revision) FROM goal_revisions WHERE goal_id = ?", (goal_id,)
+            ).fetchone()[0]
+            items = []
+            for row in db.execute(
+                "SELECT id FROM work_items WHERE goal_id = ? AND owner_user_id = ? ORDER BY id",
+                (goal_id, ADMIN_USER_ID),
+            ):
+                item = self._item(db, row["id"])
+                attempts = []
+                for attempt in db.execute(
+                    "SELECT attempt_key FROM work_attempts WHERE work_item_id = ? ORDER BY created_at,id",
+                    (item["id"],),
+                ):
+                    record = self._attempt(db, attempt["attempt_key"])
+                    attempts.append(
+                        WorkReviewAttempt(
+                            id=record["id"],
+                            work_item_id=item["id"],
+                            created_at=record["created_at"],
+                            artifact=self._artifact(db, record["artifact_id"])
+                            if record["artifact_id"] is not None
+                            else None,
+                        )
+                    )
+                items.append(
+                    WorkReviewItem(
+                        id=item["id"],
+                        goal_id=item["goal_id"],
+                        goal_revision=item["goal_revision"],
+                        operator_id=item["operator_id"],
+                        brief=item["brief"],
+                        skills=item["skills"],
+                        created_at=item["created_at"],
+                        attempts=attempts,
+                    )
+                )
+            result = GoalWork(goal_id=goal_id, current_revision=revision, items=items)
+            self._save_review(db, call, goal_id, result)
+            return result
+
+    def read_work_artifact(
+        self, artifact_id: int, *, call: CallReference | None = None
+    ) -> WorkArtifactContent:
+        """Read immutable saved UTF-8 content; never reopen worker scratch or silently truncate."""
+        with self._review_transaction(call) as db:
+            self._review_call(db, call, "read_work_artifact", artifact_id)
+            artifact = self._artifact(db, artifact_id)
+            text = None
+            status = "too_large"
+            if artifact["size_bytes"] <= MAX_INLINE_ARTIFACT_BYTES:
+                content = bytes(
+                    db.execute(
+                        "SELECT content FROM work_artifacts WHERE id = ?",
+                        (artifact_id,),
+                    ).fetchone()[0]
+                )
+                try:
+                    text = content.decode("utf-8")
+                except UnicodeDecodeError:
+                    status = "not_utf8"
+                else:
+                    status = "available"
+            result = WorkArtifactContent(
+                artifact=artifact,
+                content_status=status,
+                encoding="utf-8" if text is not None else None,
+                text=text,
+                bytes_returned=artifact["size_bytes"] if text is not None else 0,
+            )
+            self._save_review(db, call, artifact["goal_id"], result)
+            return result
+
+    def review_attempt_execution(
+        self, attempt_id: str, *, call: CallReference | None = None
+    ) -> WorkExecutionReview:
+        """Observe the exact owner-visible attempt; audit the observation separately from launch."""
+        with self._connection("ro") as db:
+            db.execute("BEGIN")
+            self._review_call(db, call, "inspect_attempt_execution", attempt_id)
+            attempt = self._attempt(db, attempt_id)
+            item = self._item(db, attempt["work_item_id"])
+        launch = self.get_attempt_launch(attempt_id)
+        inspection = self.inspect_attempt_execution(attempt_id)
+        result = WorkExecutionReview(
+            attempt_id=attempt_id,
+            observed_at=utc_timestamp(),
+            launch=launch,
+            inspection=inspection,
+        )
+        with self._review_transaction(call) as db:
+            self._review_call(db, call, "inspect_attempt_execution", attempt_id)
+            self._item(db, item["id"])
+            self._save_review(db, call, item["goal_id"], result)
+        return result
+
+    def grant_launch(self, attempt_id: str, operator_id: int) -> LaunchGrant:
+        with self._write() as db:
+            attempt = self._attempt(db, attempt_id)
+            item = self._item(db, attempt["work_item_id"])
+            self._valid_binding(db, item)
+            self._validate_work_target(
+                db,
+                item["goal_id"],
+                item["goal_revision"],
+                _positive(operator_id, "Operator ID"),
+            )
+            identifier = db.execute(
+                "INSERT INTO attempt_launch_grants(attempt_id,operator_id,granted_at) VALUES (?,?,?) RETURNING id",
+                (self._attempt_row_id(db, attempt_id), operator_id, utc_timestamp()),
+            ).fetchone()[0]
+            return cast(
+                LaunchGrant, dict(active_launch_grant(db, identifier, ADMIN_USER_ID))
+            )
+
+    def get_launch_grant(self, grant_id: int) -> LaunchGrant:
+        with self._connection("ro") as db:
+            grant = active_launch_grant(
+                db, _positive(grant_id, "Launch grant ID"), ADMIN_USER_ID
+            )
+            if grant is None:
+                raise WorkAuthorizationError(
+                    "The launch grant is inactive or unavailable."
+                )
+            return cast(LaunchGrant, dict(grant))
+
+    def withdraw_launch_grant(self, grant_id: int) -> LaunchGrant:
+        with self._write() as db:
+            grant = active_launch_grant(
+                db, _positive(grant_id, "Launch grant ID"), ADMIN_USER_ID
+            )
+            if grant is None:
+                raise WorkAuthorizationError(
+                    "The launch grant is inactive or unavailable."
+                )
+            withdrawn = utc_timestamp()
+            db.execute(
+                "UPDATE attempt_launch_grants SET withdrawn_at = ? WHERE id = ?",
+                (withdrawn, grant_id),
+            )
+            return cast(LaunchGrant, dict(grant) | {"withdrawn_at": withdrawn})
+
+    def _launch_record(
+        self, db: sqlite3.Connection, attempt_id: str
+    ) -> AttemptLaunch | None:
+        row = db.execute(
+            """SELECT launch.*, grant.operator_id FROM attempt_launches AS launch
+               JOIN attempt_launch_grants AS grant ON grant.id = launch.grant_id
+               WHERE launch.attempt_id = ?""",
+            (self._attempt_row_id(db, attempt_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        binding = self._execution_binding(db, attempt_id)
+        assert (
+            binding is not None
+        )  # Admission references an immutable execution binding.
+        return AttemptLaunch(
+            attempt_id=attempt_id,
+            nomad_address=binding["nomad_address"],
+            job_id=binding["job_id"],
+            grant_id=row["grant_id"],
+            operator_id=row["operator_id"],
+            originating_call=CallReference(
+                run_id=row["run_id"], sequence=row["sequence"]
+            ),
+            admitted_at=row["admitted_at"],
+            outcome=row["outcome"],
+            finalized_at=row["finalized_at"],
+        )
+
+    def get_attempt_launch(self, attempt_id: str) -> AttemptLaunch | None:
+        """Read the original launch outcome independently of current scheduler state."""
+        with self._connection("ro") as db:
+            db.execute("BEGIN")
+            self._attempt(db, attempt_id)
+            return self._launch_record(db, attempt_id)
+
+    def launch_attempt(self, attempt_id: str, *, call: CallReference) -> LaunchResult:
+        """Admit at most one dispatch; authorized replay is strictly read-only at Nomad.
+
+        The admission transaction ends before network I/O. An interrupted process
+        leaves unknown admission permanently closed to further dispatch.
+        """
+        from ..nomad import (
+            NomadBackend,
+            NomadRegistrationRejected,
+            StartOutcomeUnknown,
+            WorkloadConflictError,
+        )
+        from ..nomad_worker import NomadWorkerAttempt, NomadWorkerRuntimeBinding
+
+        with self._write() as db:
+            context = GoalAPI._open_tool_call(db, call)
+            grant = active_launch_grant(db, context["launch_grant_id"], ADMIN_USER_ID)
+            if (
+                context["tool"] != "launch_attempt"
+                or context["target_attempt_id"] != attempt_id
+                or context["run_outcome"] != "unfinished"
+                or grant is None
+                or grant["attempt_id"] != attempt_id
+            ):
+                raise WorkAuthorizationError(
+                    "This recorded call requires the exact active attempt launch grant."
+                )
+            attempt = self._attempt(db, attempt_id)
+            self._valid_binding(db, self._item(db, attempt["work_item_id"]))
+            binding = self._execution_binding(db, attempt_id)
+            preparation = self._launch_configuration.get(attempt_id)
+            if binding is None or not isinstance(preparation, PreparedLaunch):
+                raise LaunchPreparationError(
+                    "Save an execution binding and configure complete prepared inputs for this attempt."
+                )
+            effective = preparation.effective(attempt, binding)
+            row_id = self._attempt_row_id(db, attempt_id)
+            previous = db.execute(
+                "SELECT * FROM attempt_launches WHERE attempt_id = ?", (row_id,)
+            ).fetchone()
+            if previous is not None and previous["prepared"] != effective:
+                raise WorkConflictError(
+                    "Prepared inputs conflict with the admitted launch; restore the original configuration."
+                )
+            dispatch = previous is None
+            if dispatch:
+                db.execute(
+                    "INSERT INTO attempt_launches(attempt_id,grant_id,run_id,sequence,prepared,admitted_at) VALUES (?,?,?,?,?,?)",
+                    (
+                        row_id,
+                        grant["id"],
+                        call["run_id"],
+                        call["sequence"],
+                        effective,
+                        utc_timestamp(),
+                    ),
+                )
+            linked = db.execute(
+                "SELECT * FROM run_call_launches WHERE run_id = ? AND sequence = ?",
+                (call["run_id"], call["sequence"]),
+            ).fetchone()
+            if linked is not None:
+                if linked["attempt_id"] != row_id:
+                    raise WorkConflictError("Call already links a different attempt.")
+                if linked["result"] is not None:
+                    return cast(LaunchResult, json.loads(linked["result"]))
+                if previous is not None and (
+                    previous["run_id"],
+                    previous["sequence"],
+                ) == (call["run_id"], call["sequence"]):
+                    raise WorkConflictError(
+                        "This call already admitted dispatch; use a new recorded invocation for read-only recovery."
+                    )
+            else:
+                db.execute(
+                    "INSERT INTO run_call_launches(run_id,sequence,attempt_id,grant_id) VALUES (?,?,?,?)",
+                    (call["run_id"], call["sequence"], row_id, grant["id"]),
+                )
+        # SQLite and Nomad cannot commit atomically. Only this admission's winner
+        # may enter the create-capable backend, even after a crash or collection.
+        # Use the committed snapshot, never mutable caller-owned dictionaries.
+        frozen = json.loads(effective)
+        selection = NomadWorkerAttempt(**frozen["selection"])
+        runtime = NomadWorkerRuntimeBinding(**frozen["runtime"])
+        backend = NomadBackend(binding["nomad_address"])
+        inspection = None
+        recovered = False
+        if dispatch:
+            outcome = "unknown"
+            try:
+                backend.start_worker(selection, runtime)
+            except NomadRegistrationRejected:
+                outcome = "rejected"
+            except WorkloadConflictError as error:
+                # Admission stays closed. Give callers the conflict instead of
+                # disguising a known mismatch as submission uncertainty.
+                raise LaunchConflictError(str(error)) from error
+            except StartOutcomeUnknown:
+                # The backend alone classifies transport/submission uncertainty.
+                pass
+            else:
+                outcome = "confirmed"
+            with self._write() as db:
+                db.execute(
+                    "UPDATE attempt_launches SET outcome = ?, finalized_at = ? WHERE attempt_id = ? AND finalized_at IS NULL",
+                    (outcome, utc_timestamp(), row_id),
+                )
+        else:
+            # One inspection checks admitted inputs on both the job and the
+            # allocation's embedded job; no create-capable backend is called.
+            observed = self.inspect_attempt_execution(attempt_id)
+            recovered = observed["availability"] == "observed"
+            inspection = dict(observed)
+            if observed["status"] is not None:
+                inspection["status"] = asdict(observed["status"])
+        with self._write() as db:
+            launch = self._launch_record(db, attempt_id)
+            assert launch is not None
+            result = LaunchResult(
+                launch=launch,
+                inspection=inspection,
+                recovered=recovered,
+            )
+            # A concurrently repeated invocation cannot replace its saved result.
+            db.execute(
+                "UPDATE run_call_launches SET result = ? WHERE run_id = ? AND sequence = ? AND result IS NULL",
+                (json.dumps(result), call["run_id"], call["sequence"]),
+            )
+            saved = db.execute(
+                "SELECT result FROM run_call_launches WHERE run_id = ? AND sequence = ?",
+                (call["run_id"], call["sequence"]),
+            ).fetchone()[0]
+            return cast(LaunchResult, json.loads(saved))
+
     @property
     def database_path(self) -> Path:
         """The selected workspace database, shared by its trusted adapters."""
@@ -268,7 +775,8 @@ class WorkAPI(WorkspaceDatabase):
         row = db.execute(
             """SELECT item.* FROM work_items AS item JOIN goals AS goal ON goal.id = item.goal_id
                WHERE item.id = ? AND item.owner_user_id = ? AND goal.owner_user_id = ?
-                 AND goal.deleted_at IS NULL""",
+                 AND (goal.deleted_at IS NULL OR EXISTS (
+                     SELECT 1 FROM work_delegations WHERE work_item_id = item.id))""",
             (_positive(work_item_id, "Work item ID"), ADMIN_USER_ID, ADMIN_USER_ID),
         ).fetchone()
         if row is None:
@@ -283,12 +791,24 @@ class WorkAPI(WorkspaceDatabase):
                 (work_item_id,),
             )
         ]
+        delegation = db.execute(
+            """SELECT delegation.grant_id, call.run_id, call.sequence
+               FROM work_delegations AS delegation JOIN run_call_work_items AS call
+                 ON call.work_item_id = delegation.work_item_id AND call.kind = 'committed'
+               WHERE delegation.work_item_id = ?""",
+            (work_item_id,),
+        ).fetchone()
+        if delegation is not None:
+            item["delegation_grant_id"] = delegation["grant_id"]
+            item["committing_call"] = CallReference(
+                run_id=delegation["run_id"], sequence=delegation["sequence"]
+            )
         return cast(WorkItem, item)
 
     def _attempt(self, db: sqlite3.Connection, attempt_id: str) -> WorkAttempt:
         row = db.execute(
             ATTEMPT_SELECT + " AND attempt.attempt_key = :id",
-            {"owner": ADMIN_USER_ID, "id": _attempt_id(attempt_id)},
+            {"owner": ADMIN_USER_ID, "id": validate_attempt_id(attempt_id)},
         ).fetchone()
         if row is None:
             raise WorkNotFoundError("Work attempt was not found.")
@@ -347,99 +867,282 @@ class WorkAPI(WorkspaceDatabase):
         source_path: Path | str | None = None,
         base_sha: str | None = None,
     ) -> WorkItem:
+        with self._write() as db:
+            return self._create_work_item(
+                db,
+                goal_id,
+                expected_revision,
+                operator_id,
+                brief,
+                skills=skills,
+                source_path=source_path,
+                base_sha=base_sha,
+            )
+
+    @staticmethod
+    def _validate_work_target(
+        db: sqlite3.Connection, goal_id: int, expected_revision: int, operator_id: int
+    ) -> None:
+        goal = db.execute(
+            """SELECT goal.status, max(revision.revision) AS revision
+               FROM goals AS goal JOIN goal_revisions AS revision ON revision.goal_id = goal.id
+               WHERE goal.id = ? AND goal.owner_user_id = ? AND goal.deleted_at IS NULL
+               GROUP BY goal.id""",
+            (goal_id, ADMIN_USER_ID),
+        ).fetchone()
+        if goal is None:
+            raise WorkNotFoundError("Goal was not found.")
+        if goal["revision"] != expected_revision:
+            raise WorkConflictError("The work item requires the current goal revision.")
+        if goal["status"] not in ("draft", "active", "paused"):
+            raise WorkConflictError("The goal must be open for work.")
+        operator = db.execute(
+            "SELECT 1 FROM operators WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL",
+            (operator_id, ADMIN_USER_ID),
+        ).fetchone()
+        if operator is None:
+            raise WorkValidationError(
+                "A registered operator owned by this workspace is required."
+            )
+
+    def _create_work_item(
+        self,
+        db: sqlite3.Connection,
+        goal_id: int,
+        expected_revision: int,
+        operator_id: int,
+        brief: str,
+        *,
+        skills: Sequence[SkillReference] = (),
+        source_path: Path | str | None = None,
+        base_sha: str | None = None,
+    ) -> WorkItem:
         goal_id = _positive(goal_id, "Goal ID")
         expected_revision = _positive(expected_revision, "Goal revision")
         operator_id = _positive(operator_id, "Operator ID")
         brief = _text(brief, "Work brief")
-        if source_path is None and base_sha is not None:
-            raise WorkValidationError("A base SHA requires a source path.")
-        if source_path is not None:
-            if not isinstance(source_path, (str, Path)) or not str(source_path).strip():
-                raise WorkValidationError("A source path is required.")
-            if (
-                not isinstance(base_sha, str)
-                or re.fullmatch(r"[0-9a-f]{40}", base_sha) is None
-            ):
-                raise WorkValidationError(
-                    "A source checkout requires a full Git commit SHA."
-                )
-            source_path = os.path.abspath(source_path)
+        source = _workspace_input(source_path, base_sha)
+        source_path, base_sha = source["source_path"], source["base_sha"]
         if isinstance(skills, (str, bytes)) or not isinstance(skills, Sequence):
             raise WorkValidationError(
                 "Assigned skills must be exact revision references."
             )
-        with self._write() as db:
-            goal = db.execute(
-                """SELECT goal.status, max(revision.revision) AS revision
-                   FROM goals AS goal JOIN goal_revisions AS revision ON revision.goal_id = goal.id
-                   WHERE goal.id = ? AND goal.owner_user_id = ? AND goal.deleted_at IS NULL
-                   GROUP BY goal.id""",
-                (goal_id, ADMIN_USER_ID),
-            ).fetchone()
-            if goal is None:
-                raise WorkNotFoundError("Goal was not found.")
-            if goal["revision"] != expected_revision:
-                raise WorkConflictError(
-                    "The work item requires the current goal revision."
-                )
-            if goal["status"] not in ("draft", "active", "paused"):
-                raise WorkConflictError("The goal must be open for work.")
-            operator = db.execute(
-                "SELECT 1 FROM operators WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL",
-                (operator_id, ADMIN_USER_ID),
-            ).fetchone()
-            if operator is None:
+        self._validate_work_target(db, goal_id, expected_revision, operator_id)
+        snapshots = []
+        for reference in skills:
+            if (
+                not isinstance(reference, dict)
+                or set(reference) != {"id", "revision"}
+                or not is_skill_id(reference.get("id"))
+            ):
                 raise WorkValidationError(
-                    "A registered operator owned by this workspace is required."
+                    "Assigned skills require an ID and exact revision."
                 )
-            snapshots = []
-            for reference in skills:
-                if (
-                    not isinstance(reference, dict)
-                    or set(reference) != {"id", "revision"}
-                    or not is_skill_id(reference.get("id"))
-                ):
-                    raise WorkValidationError(
-                        "Assigned skills require an ID and exact revision."
-                    )
-                _positive(reference["revision"], "Skill revision")
-                snapshot = db.execute(
-                    "SELECT id FROM skill_revisions WHERE owner_user_id = ? AND skill_key = ? AND revision = ?",
-                    (ADMIN_USER_ID, reference["id"], reference["revision"]),
-                ).fetchone()
-                if snapshot is None or snapshot["id"] in snapshots:
-                    raise WorkValidationError(
-                        "Assigned skill revisions must exist and be unique."
-                    )
-                snapshots.append(snapshot["id"])
-            row = db.execute(
-                """INSERT INTO work_items
-                   (owner_user_id,goal_id,goal_revision,operator_id,brief,source_path,base_sha,created_at)
-                   VALUES (?,?,?,?,?,?,?,?) RETURNING id""",
-                (
-                    ADMIN_USER_ID,
-                    goal_id,
-                    expected_revision,
-                    operator_id,
-                    brief,
-                    source_path,
-                    base_sha,
-                    utc_timestamp(),
-                ),
+            _positive(reference["revision"], "Skill revision")
+            snapshot = db.execute(
+                "SELECT id FROM skill_revisions WHERE owner_user_id = ? AND skill_key = ? AND revision = ?",
+                (ADMIN_USER_ID, reference["id"], reference["revision"]),
             ).fetchone()
-            db.executemany(
-                "INSERT INTO work_item_skills(work_item_id,position,snapshot_id) VALUES (?,?,?)",
-                [
-                    (row["id"], position, snapshot)
-                    for position, snapshot in enumerate(snapshots)
-                ],
-            )
-            return self._item(db, row["id"])
+            if snapshot is None or snapshot["id"] in snapshots:
+                raise WorkValidationError(
+                    "Assigned skill revisions must exist and be unique."
+                )
+            snapshots.append(snapshot["id"])
+        row = db.execute(
+            """INSERT INTO work_items
+               (owner_user_id,goal_id,goal_revision,operator_id,brief,source_path,base_sha,created_at)
+               VALUES (?,?,?,?,?,?,?,?) RETURNING id""",
+            (
+                ADMIN_USER_ID,
+                goal_id,
+                expected_revision,
+                operator_id,
+                brief,
+                source_path,
+                base_sha,
+                utc_timestamp(),
+            ),
+        ).fetchone()
+        db.executemany(
+            "INSERT INTO work_item_skills(work_item_id,position,snapshot_id) VALUES (?,?,?)",
+            [
+                (row["id"], position, snapshot)
+                for position, snapshot in enumerate(snapshots)
+            ],
+        )
+        return self._item(db, row["id"])
 
     def get_work_item(self, work_item_id: int) -> WorkItem:
         with self._connection("ro") as db:
             db.execute("BEGIN")
             return self._item(db, work_item_id)
+
+    def grant_delegation(self, goal_id: int, operator_id: int) -> WorkDelegationGrant:
+        """Trusted owner grants delegation of work for this exact goal."""
+        goal_id = _positive(goal_id, "Goal ID")
+        operator_id = _positive(operator_id, "Operator ID")
+        with self._write() as db:
+            self._owner_goal(db, goal_id)
+            if (
+                db.execute(
+                    "SELECT 1 FROM operators WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL",
+                    (operator_id, ADMIN_USER_ID),
+                ).fetchone()
+                is None
+            ):
+                raise WorkValidationError(
+                    "A registered workspace operator is required."
+                )
+            row = db.execute(
+                """INSERT INTO work_delegation_grants(goal_id,operator_id,granted_at)
+                   VALUES (?,?,?) RETURNING *""",
+                (goal_id, operator_id, utc_timestamp()),
+            ).fetchone()
+            return cast(WorkDelegationGrant, dict(row))
+
+    @staticmethod
+    def _delegation_grant(db: sqlite3.Connection, grant_id: int) -> WorkDelegationGrant:
+        grant = active_delegation_grant(
+            db, _positive(grant_id, "Delegation grant ID"), ADMIN_USER_ID
+        )
+        if grant is None:
+            raise WorkAuthorizationError(
+                "The delegation grant is inactive or unavailable."
+            )
+        return grant
+
+    def get_delegation_grant(self, grant_id: int) -> WorkDelegationGrant:
+        """Resolve the exact active grant for a trusted session binding."""
+        with self._connection("ro") as db:
+            return self._delegation_grant(db, grant_id)
+
+    def withdraw_delegation(self, grant_id: int) -> WorkDelegationGrant:
+        """Trusted owner withdraws authority, retaining historical grant identity."""
+        with self._write() as db:
+            self._delegation_grant(db, grant_id)
+            row = db.execute(
+                "UPDATE work_delegation_grants SET withdrawn_at = ? WHERE id = ? RETURNING *",
+                (utc_timestamp(), grant_id),
+            ).fetchone()
+            return cast(WorkDelegationGrant, dict(row))
+
+    def delegate_work(
+        self,
+        goal_id: int,
+        expected_revision: int,
+        brief: str,
+        workspace_input: WorkspaceInput,
+        retry_key: str,
+        *,
+        call: CallReference,
+    ) -> WorkItem:
+        """Save one assignment under the recorded call's exact live authority.
+
+        Repository input is a request, never an authorization to access that path.
+        Every replay rechecks the current revision and requires a new call.
+        """
+        goal_id = _positive(goal_id, "Goal ID")
+        expected_revision = _positive(expected_revision, "Goal revision")
+        brief = _text(brief, "Work brief")
+        retry_key = _text(retry_key, "Retry key")
+        if not isinstance(workspace_input, dict) or set(workspace_input) != {
+            "source_path",
+            "base_sha",
+        }:
+            raise WorkValidationError(
+                "Workspace input requires source_path and base_sha."
+            )
+        source_path, base_sha = (
+            workspace_input["source_path"],
+            workspace_input["base_sha"],
+        )
+        if source_path is not None and (
+            not isinstance(source_path, str)
+            or "\x00" in source_path
+            or not os.path.isabs(source_path)
+        ):
+            raise WorkValidationError("Requested source path must be absolute.")
+        # Lexical normalization only; accepting an input grants no repository access.
+        source = _workspace_input(source_path, base_sha)
+        source_path, base_sha = source["source_path"], source["base_sha"]
+        if not isinstance(call, dict) or set(call) != {"run_id", "sequence"}:
+            raise WorkAuthorizationError("A recorded delegation call is required.")
+        _positive(call["run_id"], "Run ID")
+        _positive(call["sequence"], "Call sequence")
+        fingerprint = sha256(
+            json.dumps(
+                [goal_id, expected_revision, brief, source_path, base_sha],
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        with self._write() as db:
+            attempt = db.execute(
+                """SELECT call.*, run.delegation_grant_id, run.outcome AS run_outcome
+                   FROM run_calls AS call JOIN operator_runs AS run ON run.id = call.run_id
+                   WHERE call.run_id = ? AND call.sequence = ? AND run.owner_user_id = ?""",
+                (call["run_id"], call["sequence"], ADMIN_USER_ID),
+            ).fetchone()
+            if (
+                attempt is None
+                or attempt["outcome"] != "unfinished"
+                or attempt["run_outcome"] != "unfinished"
+                or attempt["tool"] != "delegate_work"
+                or attempt["target_goal_id"] != goal_id
+                or attempt["target_revision"] != expected_revision
+                or attempt["target_run_id"] is not None
+                or attempt["delegation_grant_id"] is None
+            ):
+                raise WorkAuthorizationError(
+                    "The recorded call does not authorize this delegation."
+                )
+            grant = self._delegation_grant(db, attempt["delegation_grant_id"])
+            if grant["goal_id"] != goal_id:
+                raise WorkAuthorizationError(
+                    "The delegation grant does not cover this goal."
+                )
+            if (
+                db.execute(
+                    "SELECT 1 FROM run_call_work_items WHERE run_id = ? AND sequence = ?",
+                    (call["run_id"], call["sequence"]),
+                ).fetchone()
+                is not None
+            ):
+                raise WorkConflictError(
+                    "This call already saved a work result. Use a new call to retry."
+                )
+            prior = db.execute(
+                "SELECT work_item_id, fingerprint FROM work_delegations WHERE grant_id = ? AND retry_key = ?",
+                (grant["id"], retry_key),
+            ).fetchone()
+            if prior is not None:
+                self._validate_work_target(
+                    db, goal_id, expected_revision, grant["operator_id"]
+                )
+                if prior["fingerprint"] != fingerprint:
+                    raise WorkConflictError(
+                        "This retry key identifies different work inputs."
+                    )
+                item_id, kind = prior["work_item_id"], "retrieved"
+            else:
+                item = self._create_work_item(
+                    db,
+                    goal_id,
+                    expected_revision,
+                    grant["operator_id"],
+                    brief,
+                    source_path=source_path,
+                    base_sha=base_sha,
+                )
+                item_id, kind = item["id"], "committed"
+                db.execute(
+                    "INSERT INTO work_delegations(work_item_id,grant_id,retry_key,fingerprint) VALUES (?,?,?,?)",
+                    (item_id, grant["id"], retry_key, fingerprint),
+                )
+            db.execute(
+                "INSERT INTO run_call_work_items(run_id,sequence,work_item_id,kind) VALUES (?,?,?,?)",
+                (call["run_id"], call["sequence"], item_id, kind),
+            )
+            return self._item(db, item_id)
 
     def list_work_items(self, goal_id: int) -> list[WorkItem]:
         with self._connection("ro") as db:
@@ -454,7 +1157,7 @@ class WorkAPI(WorkspaceDatabase):
             ]
 
     def create_attempt(self, attempt_id: str, work_item_id: int) -> WorkAttempt:
-        attempt_id = _attempt_id(attempt_id)
+        attempt_id = validate_attempt_id(attempt_id)
         with self._write() as db:
             item = self._item(db, work_item_id)
             row = db.execute(
@@ -478,6 +1181,126 @@ class WorkAPI(WorkspaceDatabase):
         with self._connection("ro") as db:
             db.execute("BEGIN")
             return self._attempt(db, attempt_id)
+
+    def _execution_binding(
+        self, db: sqlite3.Connection, attempt_id: str
+    ) -> AttemptExecutionBinding | None:
+        row = db.execute(
+            "SELECT nomad_address,job_key AS job_id,bound_at FROM work_attempt_executions WHERE attempt_id = ?",
+            (self._attempt_row_id(db, attempt_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        return AttemptExecutionBinding(
+            attempt_id=attempt_id,
+            nomad_address=row["nomad_address"],
+            job_id=row["job_id"],
+            bound_at=row["bound_at"],
+        )
+
+    def bind_attempt_execution(
+        self, attempt_id: str, nomad_address: str, job_id: str
+    ) -> AttemptExecutionBinding:
+        """Save immutable submission intent; this neither submits nor grants launch authority."""
+        attempt_id = validate_attempt_id(attempt_id)
+        try:
+            address = normalize_nomad_address(nomad_address)
+            nomad_job_path(job_id)
+        except ValueError as error:
+            raise WorkValidationError(str(error)) from error
+        with self._write() as db:
+            attempt = self._attempt(db, attempt_id)
+            saved = self._execution_binding(db, attempt_id)
+            if saved is not None:
+                if (saved["nomad_address"], saved["job_id"]) != (address, job_id):
+                    raise WorkConflictError(
+                        "Attempt already has a different execution binding."
+                    )
+                return saved
+            self._valid_binding(db, self._item(db, attempt["work_item_id"]))
+            if attempt["scratch_cleaned_at"] is not None:
+                raise WorkConflictError(
+                    "A cleaned attempt cannot bind a new execution."
+                )
+            if db.execute(
+                "SELECT 1 FROM work_attempt_executions WHERE nomad_address = ? AND job_key = ?",
+                (address, job_id),
+            ).fetchone():
+                raise WorkConflictError(
+                    "The Nomad job already belongs to another attempt."
+                )
+            db.execute(
+                "INSERT INTO work_attempt_executions(attempt_id,nomad_address,job_key,bound_at) VALUES (?,?,?,?)",
+                (
+                    self._attempt_row_id(db, attempt_id),
+                    address,
+                    job_id,
+                    utc_timestamp(),
+                ),
+            )
+            return cast(
+                AttemptExecutionBinding, self._execution_binding(db, attempt_id)
+            )
+
+    def inspect_attempt_execution(self, attempt_id: str) -> AttemptExecutionInspection:
+        """Observe the saved destination without changing workspace or scheduler state."""
+        # The backend imports the shared attempt validator from this module.
+        from ..nomad import NomadBackend
+        from ..nomad_worker import NomadWorkerAttempt, NomadWorkerRuntimeBinding
+
+        with self._connection("ro") as db:
+            db.execute("BEGIN")
+            self._attempt(db, attempt_id)
+            binding = self._execution_binding(db, attempt_id)
+            launch = db.execute(
+                "SELECT prepared FROM attempt_launches WHERE attempt_id = ?",
+                (self._attempt_row_id(db, attempt_id),),
+            ).fetchone()
+            prepared = json.loads(launch["prepared"]) if launch is not None else None
+        result = AttemptExecutionInspection(
+            attempt_id=attempt_id,
+            binding=binding,
+            availability="unbound",
+            status=None,
+            error=None,
+        )
+        if binding is None:
+            return result
+        backend = NomadBackend(binding["nomad_address"])
+        try:
+            if prepared is not None:
+                result["status"] = backend.inspect_worker(
+                    NomadWorkerAttempt(**prepared["selection"]),
+                    NomadWorkerRuntimeBinding(**prepared["runtime"]),
+                )
+            else:
+                result["status"] = backend.inspect(
+                    binding["job_id"], expected_attempt_id=binding["attempt_id"]
+                )
+        except HTTPError as error:
+            error.close()
+            job_url = f"{backend.address}/v1/{nomad_job_path(binding['job_id'])}"
+            result["availability"] = (
+                "missing"
+                if error.code == 404 and error.url == job_url
+                else "unavailable"
+            )
+            result["error"] = (
+                f"Nomad returned HTTP {error.code} while inspecting the bound execution."
+            )
+        except (
+            OSError,
+            HTTPException,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as error:
+            result["availability"] = "unavailable"
+            result["error"] = f"Could not inspect the bound execution: {error}"
+        else:
+            result["availability"] = "observed"
+        return result
 
     def list_attempts(self, work_item_id: int) -> list[WorkAttempt]:
         with self._connection("ro") as db:
@@ -757,10 +1580,13 @@ class WorkAPI(WorkspaceDatabase):
             return [
                 SkillSummary(**row)
                 for row in call.db.execute(
-                    """SELECT snapshot.skill_key AS id,snapshot.revision,snapshot.name,snapshot.description
-                   FROM work_item_skills AS assigned JOIN skill_revisions AS snapshot ON snapshot.id = assigned.snapshot_id
-                   WHERE assigned.work_item_id = ? AND snapshot.owner_user_id = ? ORDER BY assigned.position""",
-                    (call.attempt["work_item_id"], ADMIN_USER_ID),
+                    "SELECT snapshot.skill_key AS id,snapshot.revision,snapshot.name,snapshot.description "
+                    + WORKER_SKILL_SCOPE
+                    + " ORDER BY assigned.position,snapshot.skill_key,snapshot.revision",
+                    {
+                        "work_item_id": call.attempt["work_item_id"],
+                        "owner": ADMIN_USER_ID,
+                    },
                 )
             ]
 
@@ -774,14 +1600,19 @@ class WorkAPI(WorkspaceDatabase):
             _positive(revision, "Skill revision")
             row = call.db.execute(
                 """SELECT snapshot.skill_key AS id,snapshot.revision,snapshot.name,snapshot.description,
-                          snapshot.manifest,snapshot.instructions,snapshot.source_path,snapshot.commit_sha,snapshot.content_hash
-                   FROM work_item_skills AS assigned JOIN skill_revisions AS snapshot ON snapshot.id = assigned.snapshot_id
-                   WHERE assigned.work_item_id = ? AND snapshot.owner_user_id = ? AND snapshot.skill_key = ? AND snapshot.revision = ?""",
-                (call.attempt["work_item_id"], ADMIN_USER_ID, skill_id, revision),
+                          snapshot.manifest,snapshot.instructions,snapshot.source_path,snapshot.commit_sha,snapshot.content_hash """
+                + WORKER_SKILL_SCOPE
+                + " AND snapshot.skill_key = :skill_id AND snapshot.revision = :revision",
+                {
+                    "work_item_id": call.attempt["work_item_id"],
+                    "owner": ADMIN_USER_ID,
+                    "skill_id": skill_id,
+                    "revision": revision,
+                },
             ).fetchone()
             if row is None:
                 raise WorkAuthorizationError(
-                    "Only the exact assigned skill revisions may be read."
+                    "Only assigned or permitted catalog skill revisions may be read."
                 )
             return cast(SkillRevision, dict(row))
 

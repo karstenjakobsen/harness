@@ -5,7 +5,7 @@ import { ChevronRight, MessageSquareReply } from 'lucide-react'
 import { useOperator } from './store'
 import { AppHeader } from './app-header'
 import { Composer } from './composer'
-import { goalText, goalTone, goalWord } from './goal-status'
+import { goalClock, goalText, goalTone, goalWord } from './goal-status'
 import { openQuestion, type Goal } from '@/lib/operator/project'
 import { clock, dayClock } from '@/lib/operator/format'
 import { cn } from '@/lib/utils'
@@ -69,8 +69,9 @@ function GoalList({ goals }: { goals: Goal[] }) {
                     `Dropped ${dayClock(g.dropped.at)}`
                   ) : (
                     <>
+                      {`Active · Rev ${g.revision} · `}
                       <span className={goalText[g.status]}>{goalWord[g.status]}</span>
-                      {g.checkedAt ? ` · checked ${clock(g.checkedAt)}` : ''}
+                      {g.checkedAt ? ` · observed ${goalClock(g, g.checkedAt)}` : ''}
                       {proposed ? ` · ${proposed} proposed ${proposed === 1 ? 'term' : 'terms'}` : ''}
                     </>
                   )}

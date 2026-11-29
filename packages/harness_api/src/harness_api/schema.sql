@@ -135,17 +135,29 @@ CREATE TABLE goal_creation_retries (
     PRIMARY KEY (grant_id, retry_key)
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE work_delegation_grants (
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
+    operator_id INTEGER NOT NULL REFERENCES operators(id),
+    goal_id INTEGER NOT NULL REFERENCES goals(id),
+    granted_at TEXT NOT NULL,
+    withdrawn_at TEXT
+) STRICT;
+
 CREATE TABLE operator_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
     owner_user_id INTEGER NOT NULL REFERENCES users(id),
     completion_grant_id INTEGER REFERENCES goal_assignments(id),
     definition_grant_id INTEGER REFERENCES goal_definition_grants(id)
         CHECK (definition_grant_id IS NULL OR completion_grant_id IS NULL),
+    delegation_grant_id INTEGER REFERENCES work_delegation_grants(id),
+    launch_grant_id INTEGER REFERENCES attempt_launch_grants(id),
     started_at TEXT NOT NULL,
     finished_at TEXT,
     outcome TEXT NOT NULL DEFAULT 'unfinished'
         CHECK (outcome IN ('unfinished', 'succeeded', 'failed')),
-    CHECK ((outcome = 'unfinished') = (finished_at IS NULL))
+    CHECK ((outcome = 'unfinished') = (finished_at IS NULL)),
+    CHECK ((completion_grant_id IS NOT NULL) + (definition_grant_id IS NOT NULL)
+        + (delegation_grant_id IS NOT NULL) + (launch_grant_id IS NOT NULL) <= 1)
 ) STRICT;
 
 CREATE TABLE run_calls (
@@ -153,9 +165,13 @@ CREATE TABLE run_calls (
     sequence INTEGER NOT NULL CHECK (sequence > 0),
     tool TEXT NOT NULL CHECK (tool IN (
         'list_goals', 'get_goal_tree', 'get_goal_progress', 'complete_goal', 'create_goal', 'create_subgoal', 'revise_goal',
-        'get_goal_activity', 'get_run', 'list_skills', 'read_skill'
+        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'launch_attempt', 'get_goal_work', 'inspect_attempt_execution', 'read_work_artifact'
     )),
     -- Requested IDs can be invalid or belong to a different owner.
+    target_artifact_id INTEGER CHECK (target_artifact_id IS NULL OR (target_artifact_id > 0 AND tool = 'read_work_artifact')),
+    resolved_artifact_id INTEGER REFERENCES work_artifacts(id),
+    resolved_attempt_id INTEGER REFERENCES work_attempts(id),
+    target_attempt_id TEXT CHECK (target_attempt_id IS NULL OR tool IN ('launch_attempt','inspect_attempt_execution')),
     target_goal_id INTEGER CHECK (target_goal_id > 0),
     target_skill_id TEXT CHECK (target_skill_id IS NULL OR tool = 'read_skill'),
     target_revision INTEGER CHECK (target_revision > 0),
@@ -269,6 +285,39 @@ CREATE TABLE work_items (
 
 CREATE INDEX work_items_by_goal ON work_items(goal_id, id);
 
+CREATE TABLE work_delegations (
+    work_item_id INTEGER PRIMARY KEY REFERENCES work_items(id),
+    grant_id INTEGER NOT NULL REFERENCES work_delegation_grants(id),
+    retry_key TEXT NOT NULL CHECK (length(trim(retry_key)) > 0),
+    fingerprint TEXT NOT NULL,
+    UNIQUE (grant_id, retry_key)
+) STRICT;
+
+-- One call has one immutable result, including when its reply is lost.
+CREATE TABLE run_call_work_items (
+    run_id INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    work_item_id INTEGER NOT NULL REFERENCES work_delegations(work_item_id),
+    kind TEXT NOT NULL CHECK (kind IN ('committed', 'retrieved')),
+    PRIMARY KEY (run_id, sequence),
+    FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)
+) STRICT, WITHOUT ROWID;
+
+CREATE UNIQUE INDEX work_item_committing_call ON run_call_work_items(work_item_id)
+    WHERE kind = 'committed';
+
+CREATE TRIGGER immutable_work_call BEFORE UPDATE ON run_call_work_items
+BEGIN SELECT RAISE(ABORT, 'Work call results are immutable'); END;
+
+CREATE TRIGGER retain_work_call BEFORE DELETE ON run_call_work_items
+BEGIN SELECT RAISE(ABORT, 'Work call results are retained'); END;
+
+CREATE TRIGGER immutable_work_delegation BEFORE UPDATE ON work_delegations
+BEGIN SELECT RAISE(ABORT, 'Work delegations are immutable'); END;
+
+CREATE TRIGGER retain_work_delegation BEFORE DELETE ON work_delegations
+BEGIN SELECT RAISE(ABORT, 'Work delegations are retained'); END;
+
 CREATE TABLE work_item_skills (
     work_item_id INTEGER NOT NULL REFERENCES work_items(id),
     position INTEGER NOT NULL CHECK (position >= 0),
@@ -299,6 +348,14 @@ CREATE TABLE work_attempts (
 ) STRICT;
 
 CREATE INDEX attempts_by_work_item ON work_attempts(work_item_id, created_at, id);
+
+CREATE TABLE work_attempt_executions (
+    attempt_id INTEGER PRIMARY KEY REFERENCES work_attempts(id),
+    nomad_address TEXT NOT NULL CHECK (length(nomad_address) > 0),
+    job_key TEXT NOT NULL CHECK (length(job_key) > 0),
+    bound_at TEXT NOT NULL,
+    UNIQUE (nomad_address, job_key)
+) STRICT;
 
 CREATE TABLE work_attempt_grants (
     id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
@@ -367,3 +424,62 @@ CREATE TRIGGER keep_system_admin BEFORE DELETE ON users WHEN OLD.id = 1
 BEGIN
     SELECT RAISE(ABORT, 'The system user admin cannot be deleted.');
 END;
+
+-- Launch authority is distinct from worker credentials and work delegation.
+CREATE TABLE attempt_launch_grants (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    attempt_id INTEGER NOT NULL REFERENCES work_attempts(id),
+    operator_id INTEGER NOT NULL REFERENCES operators(id),
+    granted_at TEXT NOT NULL,
+    withdrawn_at TEXT
+) STRICT;
+
+-- Admission is committed before network I/O. Unknown includes an interrupted
+-- process before sending; it is never permission to dispatch again.
+CREATE TABLE attempt_launches (
+    attempt_id INTEGER PRIMARY KEY REFERENCES work_attempt_executions(attempt_id),
+    grant_id INTEGER NOT NULL REFERENCES attempt_launch_grants(id),
+    run_id INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    prepared TEXT NOT NULL CHECK (json_type(prepared) = 'object'),
+    admitted_at TEXT NOT NULL,
+    outcome TEXT NOT NULL DEFAULT 'unknown' CHECK (outcome IN ('unknown','confirmed','rejected')),
+    finalized_at TEXT,
+    FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)
+) STRICT;
+CREATE TABLE run_call_launches (
+    run_id INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    attempt_id INTEGER NOT NULL REFERENCES attempt_launches(attempt_id),
+    grant_id INTEGER NOT NULL REFERENCES attempt_launch_grants(id),
+    result TEXT CHECK (json_type(result) = 'object'),
+    PRIMARY KEY (run_id, sequence),
+    FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER retain_launch BEFORE DELETE ON attempt_launches
+BEGIN SELECT RAISE(ABORT, 'Launch admission is retained'); END;
+CREATE TRIGGER immutable_launch BEFORE UPDATE ON attempt_launches
+WHEN OLD.attempt_id != NEW.attempt_id OR OLD.grant_id != NEW.grant_id
+ OR OLD.run_id != NEW.run_id OR OLD.sequence != NEW.sequence
+ OR OLD.prepared != NEW.prepared OR OLD.admitted_at != NEW.admitted_at
+ OR OLD.finalized_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'Launch intent and finalized outcome are immutable'); END;
+CREATE TRIGGER retain_launch_call BEFORE DELETE ON run_call_launches
+BEGIN SELECT RAISE(ABORT, 'Launch calls are retained'); END;
+CREATE TRIGGER immutable_launch_call BEFORE UPDATE ON run_call_launches
+WHEN OLD.result IS NOT NULL OR OLD.run_id != NEW.run_id OR OLD.sequence != NEW.sequence
+ OR OLD.attempt_id != NEW.attempt_id OR OLD.grant_id != NEW.grant_id
+BEGIN SELECT RAISE(ABORT, 'Launch call results are immutable'); END;
+
+CREATE TABLE run_call_work_reads (
+    run_id INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    goal_id INTEGER NOT NULL REFERENCES goals(id),
+    result TEXT NOT NULL CHECK (json_type(result) = 'object'),
+    PRIMARY KEY (run_id, sequence),
+    FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER immutable_work_read BEFORE UPDATE ON run_call_work_reads
+BEGIN SELECT RAISE(ABORT, 'Work read references are immutable'); END;
+CREATE TRIGGER retain_work_read BEFORE DELETE ON run_call_work_reads
+BEGIN SELECT RAISE(ABORT, 'Work read references are retained'); END;

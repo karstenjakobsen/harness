@@ -13,28 +13,18 @@
 | Workspace | The context for users, registered operators, goals, evidence, decisions, operator run history and worker handoffs. Local commands use the current workspace database. HTTP requests use the workspace served by the selected API server. |
 | Schema snapshot | The table definitions, constraints and initial system user used to initialize an empty local database. [Workspace schema](packages/harness_api/src/harness_api/schema.sql) |
 | Harness API | The workspace operations provided by the `harness_api` package. Its public Python interfaces are `UserAPI`, `OperatorAPI`, `GoalAPI`, `SkillAPI` and `WorkAPI`. The HTTP, CLI and MCP adapters call the model operations they expose. |
-| HTTP API | The FastAPI interface for working with workspace users, registered operators and goals, and reading goal activity and operator runs. [Endpoint catalog](README.md#fastapi) |
+| HTTP API | The FastAPI interface for working with workspace users, registered operators and goals, and reading goal activity and operator runs. [Endpoint catalog](docs/http-api.md#fastapi) |
 | `UserAPI` | The public Python interface for creating, reading, updating and deleting workspace user accounts. |
 | `OperatorAPI` | The public Python interface for registering, reading and unregistering operators. Unregistering also releases the operator’s open goal assignments. |
 | `SkillAPI` | The public model for importing the workspace owner’s catalog, listing current skills, reading exact revisions and finding the run calls that read them. |
 | `GoalAPI` | The public Python interface for goals and revisions, observations, progress assessments, completion decisions and grants. It also records operator runs and MCP tool calls and serves goal activity and run history. |
 | `WorkAPI` | The public model for immutable work items, worker attempts and grants, scoped skill reads, saved artifacts and worker MCP audit calls. It checks the exact attempt authority and goal revision on worker operations. |
-| Worker | One Codex session executing one attempt in an externally launched workload. It uses ordinary file and shell tools in `/workspace` and worker MCP to read its assignment and submit a file. A worker session is separate from an `operator ask` session. |
+| Launch grant | Owner-issued authority for one registered operator to launch one prepared attempt under its work item and goal revision. A recorded run binds its exact ID. Worker credentials and assignments do not grant launch authority. |
+| Launch admission | The durable per-attempt record committed before scheduler mutation. It preserves prepared references, destination and originating call. Admission never resets when scheduler records disappear. |
+| Original launch outcome | `confirmed`, `rejected` or `unknown` describes what Harness saved about the original submission. It is separate from current scheduler state and MCP delivery. Replay never rewrites it or registers again. |
+| Worker | One Codex or Kiro session executing one attempt in an externally launched workload. It uses workspace tools in `/workspace` and worker MCP to read its assignment and submit a file. A worker session is separate from an `operator ask` session. |
 
 ## Identity and attribution
-
-| Current entry point | What the application establishes |
-| --- | --- |
-| Skill catalog and revision reads | The manifest ID identifies a skill across folder moves. `SkillAPI` scopes the catalog, revision lookup and reverse lookup of reading calls to the workspace account identified by `ADMIN_USER_ID`. The manifest author is the source’s declared author. |
-| Goal and run reads | `GoalAPI` scopes goals, goal activity and operator runs to the workspace account identified by `ADMIN_USER_ID`. |
-| Goal CLI and HTTP writes | Local owner writes use the workspace account as `submitted_by` for reports and `recorded_by` for completion. HTTP writes have no established caller and return null for those identities. In message-based creation, Codex drafts the definition and the CLI saves it through `GoalAPI` in the same account. |
-| Account CLI and HTTP endpoints | A numeric user or operator ID selects an existing record. Named registration assigns the owner from `--user` or HTTP `owner_user_id`, defaulting to `admin`. These operations record no separate initiating identity. |
-| Bare `operator register` | Starts Codex sign-in. Named registration creates a workspace operator record. |
-| Advisory `operator ask` and MCP | The assistant reads saved goals through the admin-scoped MCP goal tools. History tools require a recorded run and can read across operators in the same workspace. |
-| `operator ask --completion-grant GRANT_ID` | The assistant can also complete the specific subgoal covered by the active grant. Harness derives the registered operator from the grant. |
-| `operator ask --definition-grant GRANT_ID` | The assistant can create top-level goals, create draft children under one parent, or revise one goal. The run’s bound grant determines the registered operator, permitted action and scope. |
-| `operator work` owner commands | The local workspace owner selects the goal revision, registered operator, brief, skill revisions and optional source checkout. The trusted owner prepares an attempt, binds its scratch directory and issues or revokes its credential separately. `operator work --workspace PATH` selects the workspace for these operations and for serving worker MCP. |
-| Worker MCP | A Bearer credential establishes one attempt and its exact grant. Tools accept no caller-selected attempt, operator or goal ID. Saved artifacts retain the attempt, work item, goal revision, registered operator and grant; every worker operation, including a retry, rechecks that authority. |
 
 In a delegated session, Harness binds the assistant to a registered operator and a specific grant at startup. A replacement grant requires a fresh session. The **decision maker** is the actor who exercises the delegated authority. The **evidence submitter** is the actor who supplied a cited record. If the owner confirms “My membership is active” and an operator uses that confirmation to complete the subgoal, the evidence keeps the owner’s user ID and the decision records the registered operator’s ID. These IDs refer to different tables and can have the same numeric value. [Delegated completion plan](docs/phase1/SLICE3_TODO.md#delegated-completion)
 
@@ -68,6 +58,7 @@ An owner can record evidence while a goal is open. The event ID identifies the e
 | Audit record | Who performed which action in Harness, and when? | At 10:05 the owner recorded an observation made at 10:00. |
 | Operator run | Which `operator ask` session contained the activity? | A delegated run records the registered operator and exact grant. An advisory run has no bound operator or grant. |
 | Tool call | What did MCP attempt, and what outcome did it record? | The run trace keeps the requested target ID. When the goal was visible to the workspace owner at call start, the resolved target also links the call to that goal's timeline. A call can remain unfinished after the run ends. |
+| Work content read | Exposure of one exact immutable artifact, identified by artifact/attempt/work-item IDs, submission revision, original attribution, SHA-256 and representation/byte count. A listing exposes metadata; it does not establish a content read. Review makes no domain writes but recorded reads append audit history. |
 | Returned reference | Which goal revisions, skill revisions, observations, decision citations, runs or calls did a tool response expose? | A progress response returned observations 31 and 32. MCP saved their IDs before handing off the response. Assistant receipt can remain unknown. |
 | Skill revision | Which exact guidance could the operator open? | The pair `(chess-rules, 1)` resolves to its original manifest, instructions, repository path, SHA and hash after revision 2 is imported. |
 | Skill catalog | Which skill revisions are discoverable now? | A skill removed by the last successful import disappears from the listing. Earlier revisions remain available by exact ID and revision. |
@@ -78,7 +69,7 @@ An owner can record evidence while a goal is open. The event ID identifies the e
 
 A successful HTTP response supports only the claim defined by that endpoint. A health check can establish reachability. A file-mode check can establish the mode of the file it inspected.
 
-An **execution run ID** identifies one attempt to execute a workload on a selected cluster. The workload spec names a digest-pinned image and its literal argument vector. `NomadBackend` maps the run ID to a batch job. An **allocation** is a scheduler placement, with its own ID. A prestart check permits the workload in its original placement. On client loss or conflicting placements the run outcome is `unknown`. Inspection reports the original allocation when identifiable and the observed replacement IDs separately. A fresh attempt requires a caller-selected run ID. An **operator run** records an assistant session in the workspace. [Local Nomad workloads](README.md#local-nomad-workloads)
+An **execution run ID** identifies one attempt to execute a workload on a selected cluster. The workload spec names a digest-pinned image and its literal argument vector. `NomadBackend` maps the run ID to a batch job. An **allocation** is a scheduler placement, with its own ID. A prestart check permits the workload in its original placement. On client loss or conflicting placements the run outcome is `unknown`. Inspection reports the original allocation when identifiable and the observed replacement IDs separately. A fresh attempt requires a caller-selected run ID. An **operator run** records an assistant session in the workspace. [Local Nomad workloads](docs/local-nomad.md#local-nomad-workloads)
 
 The local `operator goal` commands and `GoalAPI` with its default caller setting attribute observations to the workspace owner. A confirmation has source `owner_confirmation` and identifies that owner as submitter and observer. A pasted reference has source `owner_supplied_reference`, identifies its submitter and leaves the original observer unknown. An adapter without an established caller uses `GoalAPI(path, local_owner=False)`, as the HTTP service does. Its reports have source `unattributed_confirmation` or `unattributed_reference`. Unknown identities are null. Owner-input reports have no check requester. A retry key is scoped to the goal and submitting identity, with one scope for unattributed requests.
 
@@ -90,20 +81,53 @@ An observation’s reported date may be at most the UTC calendar date when Harne
 
 Historical progress applies the selected revision’s criteria to the evidence available at read time and returns the goal’s current lifecycle status. A completion with a confirmation or reference keeps its original `statement_evidence_id` and the additional citations in `evidence_ids`. A delegated completion stores `recorded_by_operator_id`, `completion_grant_id`, `rationale` and the exact cited IDs in `evidence_ids`.
 
+A **worker job handle** is the unchanged prepared runtime binding's job ID on
+one selected Nomad cluster. The trusted caller keeps that cluster/job binding
+stable for each attempt across uncertain replies. It is distinct from the
+attempt's workspace database ID and from a generic execution run's hashed handle.
+The adapter does not persist or enforce the attempt-to-cluster binding.
+
+A **worker job fingerprint** covers its complete desired rendered configuration,
+original-allocation guard and scheduler bookkeeping version, excluding the
+fingerprint itself. Credential delivery references participate; secret bytes do
+not. An identical retained-job retry retrieves the job; conflicting inputs do
+not authorize replacement. Recognized Harness bookkeeping is required before
+stop. These scheduler facts grant no domain authority and change no goal state.
+
 ## Worker handoffs
+
+`NomadWorkerAttempt` is rendering input, not a new database attempt record. It
+holds an attempt ID, validated by the same rule as work preparation, and optional
+explicit worker/model/effort selection.
+`NomadWorkerRuntimeBinding` holds the prepared image, job identity, task user,
+distinct workspace/runtime volume references, MCP endpoint and provider delivery
+configuration. Resolving distinct references to disjoint host directories belongs
+to runtime preparation.
+`render_nomad_worker_job` renders these into a fresh job envelope using its
+packaged Jinja template. It reads no database or secrets and grants no resource
+access. Provider credential identity is resolved by the trusted runtime before
+rendering; delivery references can vary independently of worker selection.
 
 | Term | Meaning in Harness |
 | --- | --- |
-| Work item | An immutable assignment with a generated integer ID: one goal ID and revision, registered operator, brief, exact skill revisions and workspace input. A changed brief creates a new work item. |
+| Work item | An immutable assignment with a generated integer ID: one goal ID and revision, registered operator, brief, explicit skill revision pins and workspace input. A changed brief creates a new work item. |
 | Work attempt | A prepared execution of a work item, identified by a caller-selected string ID within its workspace database. Preparation persists the ID before any execution. Repeating preparation for that work item returns the same attempt. An intentional execution retry uses a fresh attempt ID under the same work item. |
 | Attempt grant | Authority bound to one attempt and its credential. It permits the four worker MCP operations while the registered operator, open goal and bound revision remain valid. A withdrawn or replaced grant does not authorize an old credential. |
+| Work delegation grant | The trusted owner's permission for one registered operator to save work items for one exact goal. It is distinct from an assignment, definition grant, completion grant and attempt grant. A recorded run binds the exact grant; withdrawal or unregistration invalidates that run's delegation authority. |
 | Workspace input | Either an empty directory or an isolated checkout of a local source repository at the recorded base SHA. The person launching the workload prepares its scratch directory or isolated checkout and keeps the original checkout separate. The trusted owner binds that directory to the attempt for submissions. |
 | Work artifact | An independent copy of the submitted file's bytes in the workspace database, with a generated ID, relative path, SHA-256, size and worker attribution. Its metadata retains the checkout base SHA when one was assigned. |
 | Worker call | An audited worker MCP operation with its attempt, grant, arguments, timestamps and `returned`, `denied` or `failed` outcome. A successful submission links the saved artifact. |
 
 Worker MCP exposes `get_work_brief()`, `list_skills()`,
-`read_skill(id, revision)` and `submit_work_result(relative_path)`. Skill reads
-are limited to the exact revisions assigned to that work item. The trusted host
+`read_skill(id, revision)` and `submit_work_result(relative_path)`. Owner-created
+work items permit their explicitly assigned revisions. Delegated work items
+also permit the workspace owner's current discoverable catalog. The worker
+chooses what to read; brief hints are optional. The item's `skills` field records
+explicit pins, so an empty list on a delegated item does not restrict catalog
+discovery. Each read rechecks scope and
+records its exact skill ID and revision with the attempt and credential grant.
+Catalog removal or replacement ends permission for that revision unless it is
+explicitly assigned; earlier successful audit entries remain unchanged. The trusted host
 reads a regular file inside that attempt's mounted workspace and commits its
 independent copy before acknowledging a submission.
 
@@ -123,53 +147,29 @@ contents.
 
 Preparation, execution outcome and artifact submission are separate facts. An externally run attempt may have no recorded container, image or exit code. The attempt ID is a lookup key. Its credential, saved in a private runtime file by the owner CLI, establishes worker authority. Revocation or replacement invalidates the old credential on every request.
 
+`WorkAPI.delegate_work` saves an assignment under the grant bound to its recorded
+operator call. Delegated work items add `delegation_grant_id` and
+`committing_call`; owner-created items leave those fields absent. The item,
+retry identity and committing-call link commit together. Each call can save one
+result. A replay uses a new call and records retrieval while preserving the
+original committing call. Run history distinguishes `committed_work_item_id`
+from `retrieved_work_item_id`, including when reply delivery is unfinished.
+
+A delegation retry key belongs to its exact grant. The same key and normalized
+assignment inputs recover the original item only while the operator, grant,
+open goal and current revision remain valid. A changed revision rejects even an
+identical replay; the saved item and original call remain discoverable through
+history. Delegation creates zero attempts and changes no goal state.
+
+For delegation, `WorkspaceInput` contains `source_path` and `base_sha`, both null
+for an empty workspace or an absolute path and full commit SHA for a requested
+repository. Paths are normalized lexically without reading the repository or
+resolving symlinks. Accepting this requested input authorizes no repository
+access. Access authorization belongs to a future launch operation. Delegation
+creation remains a public Python operation. Run inspection uses the same
+`OperatorRun` response through Python, HTTP and MCP, with a nullable
+`delegation_grant_id`. `WorkDelegationRun` is a compatibility name for that type.
+
 Container exit code and artifact submission are separate recorded outcomes.
 Neither completes or revises the goal. The operator reviews the retained result
 and makes any completion decision separately. [Worker commands](CATALOG.md#worker-assignments)
-
-A **Phase 2 experiment receipt** records CLI-created goal, revision, work item and
-attempt identifiers alongside the exact rendered job digest and observed Nomad
-allocation outcome. Assignment criteria live under `fixture`, and scheduler and
-worker observations live under `execution`. Required Slice 11 acceptance records
-one real Codex worker session, zero AI operator sessions and the artifact saved
-through authenticated worker MCP. The owner retrieves that artifact through
-Harness after worker exit and scratch cleanup. Optional scripted smoke tests
-record their scheduler results in their own receipts. [Slice 11 experiment](docs/phase2/SLICE11.md)
-
-The container worker uses Codex `danger-full-access`, with isolation supplied by
-the container user, mounts and Docker's security profiles. A terminal experiment
-receipt retains its allocation and exit before teardown. `verify_pending` retries
-the final Harness export, and `cleanup_pending` retries teardown. An interrupted
-active run is stopped and its exact runtime is cleaned up. Executing the workload
-again uses a fresh attempt. Runtime process identity and grant ownership let
-recovery target that run's listener, credential and private files.
-
-A **Slice 12 service receipt** links one submitted script artifact, its digest,
-producing attempt and goal revision to a separate consuming Nomad service job.
-The development checkpoint retrieves and verifies the artifact after worker
-cleanup, stages it read-only and renders the service job. Explicit submission
-starts its independent lifetime. Startup, deliberate drift and shutdown are
-separate external observations with recorded samples and elapsed times. They
-leave the standing goal active. The service uses a shell image and disposable
-data without Codex or worker MCP authority. This experiment adds no Harness
-deployment model. [Slice 12](docs/phase2/SLICE12.md)
-
-The standing file-mode goal records `duration: standing` through the owner CLI.
-Its experiment checks that field and the original active revision before
-deployment and after observation. The drift deadline starts at the deliberate
-mode reset, after persisting the observation intent. Submission sends the exact
-job bytes validated against the checkpoint digest.
-
-The service receipt identifies each original disposable regular file by device
-and inode. Its `cleanup_pending` phase records that shutdown observation and
-artifact verification succeeded. The receipt reaches `finished` when teardown
-also succeeds.
-
-A **Slice 13 activity capture** is the host's copy of one attempt's Nomad task
-streams, stored under `phase2/activity/ATTEMPT_ID/`. It records what the reader
-observed and when. The stdout JSONL is the worker's own account and cannot
-replace the worker MCP audit. A claimed submission is checked against the audited
-call and saved artifact. A `complete` capture was drained before allocation
-cleanup and has a recorded task outcome. An `incomplete` capture keeps every
-readable event. Capture status, task outcome and submission are separate facts,
-and none of them changes the goal. [Slice 13](docs/phase2/SLICE13.md)

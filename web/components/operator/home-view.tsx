@@ -1,5 +1,6 @@
 'use client'
 
+import { goalClock } from './goal-status'
 import Link from 'next/link'
 import { ChevronRight, GraduationCap, Hand, MessageSquareReply } from 'lucide-react'
 import { useOperator } from './store'
@@ -284,7 +285,7 @@ function Goals({ goals }: { goals: Goal[] }) {
                   </span>
                   {openQuestion(g) ? <span className="text-xs font-medium text-attention">Question for you</span> : null}
                 </span>
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">{g.checkedAt ? clock(g.checkedAt) : ''}</span>
+                <span className="shrink-0 font-mono text-xs text-muted-foreground">{g.checkedAt ? goalClock(g, g.checkedAt) : ''}</span>
               </summary>
               <div className="flex flex-col gap-3 px-4 pb-4">
                 {g.command ? <Evidence command={g.command} output={g.output} seq={g.checkedSeq} /> : null}
