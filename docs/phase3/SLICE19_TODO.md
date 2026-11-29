@@ -50,18 +50,25 @@ The caller prepares resources and establishes authority outside this adapter.
 ## Fresh real-Nomad acceptance with no model session
 
 - [x] Author a small test-only image and entrypoint under the API tests, with a pinned base image and a recorded digest for the built fixture image. Implement `harness-worker run --attempt-id ID`: report that ID, write an exact marker under `/workspace`, verify `/runtime` is read-only and exit 0. Provide a controllable long-running fixture case for stop acceptance. These are fresh Slice 19 fixtures, not restored Phase 2 runners, receipts, evidence work specs or a new general execution framework.
-- [ ] In test setup, prepare fresh disjoint workspace/runtime directories and uniquely named host volumes for the selected Nomad node; supply explicit UID:GID, endpoint, image digest and job ID through `NomadWorkerRuntimeBinding`. Stage only dummy file contents needed by the existing bootstrap, including a dummy worker MCP token and provider key or login file. The fixture must neither call a provider nor require a live worker MCP server. Runtime preparation/volume registration stays in test setup, outside `start_worker`; introduce no production provisioning layer or secret lookup.
-- [ ] Submit through the public `start_worker`, then poll `inspect` with a bounded timeout. Verify the reported attempt ID, exact marker bytes, original allocation ID and worker exit code 0. Prove the runtime mount is read-only rather than merely inaccessible: make its host directory otherwise writable to the task UID and verify a read-only mount/error or equivalent mount evidence, with no runtime file mutation. Capture the submitted/retained job and task outcomes without copying credential contents into evidence. This proves renderer/backend execution and mounts, not an AI or authenticated MCP handoff.
-- [ ] Run two concurrent identical starts against real Nomad and verify both return the binding ID, one job and one allocation, with no replacement links or restart. Retry after completion and verify the same retained identity without another execution. Reuse that job for focused changed-model, changed-volume and changed-credential-delivery conflict checks; assert its allocation and marker remain unchanged. Keep lost-reply injection offline rather than building a live fault proxy.
-- [ ] Use a separate fresh long-running fixture job to verify explicit stop and the observed stopped outcome. Exercise replacement/client-loss interpretation through the existing deterministic status seams; retain the existing real Nomad replacement/guard tests rather than building another replacement simulator. Test cleanup may purge only its uniquely identified jobs after recording outcomes, then unregister its volumes and remove its directories. Add failure cleanup so partial preparation/registration is covered without deleting unrelated resources.
+- [x] In test setup, prepare fresh disjoint workspace/runtime directories and uniquely named host volumes for the selected Nomad node; supply explicit UID:GID, endpoint, image digest and job ID through `NomadWorkerRuntimeBinding`. Stage only dummy file contents needed by the existing bootstrap, including a dummy worker MCP token and provider key or login file. The fixture must neither call a provider nor require a live worker MCP server. Runtime preparation/volume registration stays in test setup, outside `start_worker`; introduce no production provisioning layer or secret lookup.
+- [x] Submit through the public `start_worker`, then poll `inspect` with a bounded timeout. Verify the reported attempt ID, exact marker bytes, original allocation ID and worker exit code 0. Prove the runtime mount is read-only rather than merely inaccessible: make its host directory otherwise writable to the task UID and verify a read-only mount/error or equivalent mount evidence, with no runtime file mutation. Capture the submitted/retained job and task outcomes without copying credential contents into evidence. This proves renderer/backend execution and mounts, not an AI or authenticated MCP handoff.
+- [x] Run two concurrent identical starts against real Nomad and verify both return the binding ID, one job and one allocation, with no replacement links or restart. Retry after completion and verify the same retained identity without another execution. Reuse that job for focused changed-model, changed-volume and changed-credential-delivery conflict checks; assert its allocation and marker remain unchanged. Keep lost-reply injection offline rather than building a live fault proxy.
+- [x] Use a separate fresh long-running fixture job to verify explicit stop and the observed stopped outcome. Exercise replacement/client-loss interpretation through the existing deterministic status seams; retain the existing real Nomad replacement/guard tests rather than building another replacement simulator. Test cleanup may purge only its uniquely identified jobs after recording outcomes, then unregister its volumes and remove its directories. Add failure cleanup so partial preparation/registration is covered without deleting unrelated resources.
 
 ## Cluster prerequisite, documentation and evidence
 
-- [ ] Run real acceptance on a disposable Linux checkout/host with the documented Docker/systemd prerequisites. Require `infra/nomad/cluster.sh assert-down` and free reserved ports before starting the local cluster. If an existing developer cluster is found, leave it running and report the prerequisite; never use `make nomad-down` to make preflight pass. Enable cluster teardown only after successful preflight and before attempting startup, covering a partial start, and finish with `assert-down`. Teardown removes the cluster's data volume and discards its local Nomad state.
-- [ ] Record the outstanding Slice 18 relocated-cluster cold-start/lifecycle check separately from Slice 19 worker submission, even when they run on the same disposable host. Show the current revision, startup/readiness, systemd references into `infra/nomad`, existing generic `make test-nomad` results and teardown. Put these new observations in the new evidence record; preserve the historical Slice 18 script/capture unchanged and do not relabel its blocked run as a pass or rerun its cleanup-only source assertions against changed Slice 19 production code.
+The original disposable-cluster lifecycle criteria are deferred to
+[Slice 18](SLICE18_TODO.md) for an intentional downtime window. That independent
+run still requires `assert-down`, free reserved ports, startup ownership,
+relocated systemd references, generic Nomad acceptance and verified teardown.
+The existing developer cluster must remain running until the owner retires it;
+teardown deletes its data volume. The historical cold-start script and blocked
+capture remain unchanged. Lifecycle acceptance does not block Slice 20.
+
+- [x] Complete worker acceptance through the explicitly authorized [Slice 19a existing-cluster path](SLICE19a_TODO.md), with exactly two passed cases and zero skips. Verify local client readiness and clean up only each test's identified jobs, host volumes and directories, including partial setup. Invoke no cluster lifecycle or disconnect commands. Record worker acceptance separately from the pending Slice 18 lifecycle check.
 - [x] Update `README.md`, `CATALOG.md`, `TERMINOLOGY.md`, `docs/worker-handoff.md` and `docs/local-nomad.md` as appropriate. Document `start_worker` inputs, exact job-ID/handle semantics, the trusted caller's responsibility to keep one cluster/job binding per attempt, full-spec retry identity, original-allocation guard, uncertainty/conflict errors and ownership checks before stop. The caller-binding rule is documentation only here; do not implement persistent binding enforcement in this slice. State that trusted Python submission now connects the renderer and backend while operator launch authorization, MCP exposure and provisioning remain future work. Keep the pure renderer's standalone-wheel test and the existing CLI/MCP contracts intact.
-- [ ] Run `make check`, `make test`, applicable production type checks and real Nomad acceptance through the supported targets/pytest marker. Run no signed-in operator or worker AI session. Record offline, generic Nomad, fixture-worker and relocated-cluster results separately; report unavailable prerequisites and remaining resources explicitly. A dry render or fake-server pass cannot substitute for real placement, mounts and worker exit evidence.
-- [ ] Create and run `docs/phase3/SLICE19_EVIDENCE.sh`, capturing output in `SLICE19_EVIDENCE.md`. Invoke the focused tests and supported cluster commands instead of implementing acceptance twice. Record fresh fixture image identity, job/volume IDs, original allocation, marker/read-only checks, concurrent handles, conflicts, stop and cleanup outcomes. Preserve every pre-existing evidence script/capture byte-for-byte. Leave acceptance pending if cold-start, placement or teardown is blocked; add no automatic retry/scheduling machinery to obtain a pass.
+- [x] Run `make check`, `make test`, applicable production type checks and real worker acceptance. The follow-up passed 49 focused backend tests with warnings treated as errors, 93 focused backend/renderer/wheel cases, the full 384-test offline suite and both real worker cases without skips. No signed-in operator or worker AI session ran; generic live/disconnect tests and cluster lifecycle acceptance were not selected.
+- [x] Preserve the original `SLICE19_EVIDENCE.sh` and blocked `SLICE19_EVIDENCE.md`. Create and run the separate [SLICE19a_EVIDENCE.sh](SLICE19a_EVIDENCE.sh), capturing its successful run in [SLICE19a_EVIDENCE.md](SLICE19a_EVIDENCE.md). Record fixture image, job/volume/attempt IDs, original allocations, marker/read-only checks, concurrent handles, retained replay/conflicts, explicit stop and verified scoped cleanup. All 30 historical evidence files remain byte-for-byte unchanged.
 
 Slice 19 is complete when the public trusted Python operation submits the full
 rendered worker contract under its binding's job ID, existing inspect/stop work
@@ -71,18 +78,21 @@ outcome with zero AI sessions.
 
 ## Implementation status
 
-Trusted Python submission, full-job fingerprints, shared registration recovery,
-validated worker handles and ownership checks before stop are implemented.
-Offline verification passed 37 focused backend cases and the full 372-test suite,
-plus lint/formatting, production type checks and the installed-wheel check.
-The fresh fixture image built and passed a direct Docker self-check, including
-rejection of a writable runtime mount. This is not Nomad placement evidence.
+**Slice 19 worker acceptance is closed**, with the follow-up captured in
+[SLICE19a_EVIDENCE.md](SLICE19a_EVIDENCE.md). The production renderer/backend
+connection passed both worker cases on the existing local Nomad cluster:
+concurrent submission and retained replay preserved one original allocation and
+marker; changed model/volume/delivery conflicted; runtime mounts were read-only;
+the worker exited 0; the separate held worker stopped explicitly. Both cases
+verified removal of their own jobs, registered host volumes and directories,
+and the cluster remained ready. Zero AI sessions ran.
 
-The evidence run in `/tmp/harness-slice19-acceptance` passed `assert-down`, then
-reported the existing developer cluster on port 14646. It exited 1 without
-startup, submission or teardown. Real worker placement, host-volume setup,
-concurrent allocation/retained retry, stop/cleanup and the relocated-cluster
-lifecycle therefore remain pending. Their checkboxes and the complete acceptance
-run stay open. Historical evidence was not changed.
+The follow-up also fixes truncated HTTP error-body reads in shared registration
+recovery, with 12 regression cases across generic/worker paths and matching,
+unavailable and conflicting recovery reads. Required offline checks pass.
 
-See [SLICE19_EVIDENCE.md](SLICE19_EVIDENCE.md) for captured results and rerun details.
+The original [blocked cold-start capture](SLICE19_EVIDENCE.md) is unchanged.
+Slice 18 cold startup and cluster teardown remain pending until an intentional
+downtime window. They do not block the [Slice 20 handoff](SLICE20.md): durable
+attempt-to-cluster/job binding and fresh-process inspection. No persistence or
+new launch operation was added in Slice 19a.

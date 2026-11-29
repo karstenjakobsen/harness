@@ -77,3 +77,9 @@ Real Nomad acceptance remains pending. The disposable checkout passed
 The evidence script reported that prerequisite and exited 1 without invoking
 startup or teardown. Its complete successful-run checkbox therefore remains open.
 See [the captured evidence](SLICE18_EVIDENCE.md) for results and the rerun command.
+
+The separate [Slice 19a worker acceptance](SLICE19a_EVIDENCE.md) subsequently
+passed on the already-running cluster and verified only its test-owned cleanup.
+It does not establish cold startup, relocated systemd references or cluster
+teardown. Those lifecycle checks remain pending for an intentional downtime
+window and do not block [Slice 20](SLICE20.md).

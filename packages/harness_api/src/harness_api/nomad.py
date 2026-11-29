@@ -167,17 +167,21 @@ class NomadBackend:
             return handle
         except HTTPError as error:
             # Nomad reports a failed create-only check as an HTTP error.
-            with error:
-                detail = error.read().decode(errors="replace")
-            if (
-                error.code < 500
-                and error.code != 409
-                and "job already exists" not in detail
-            ):
-                raise RuntimeError(
-                    f"Nomad rejected registration ({error.code}): {detail}"
-                ) from error
-            cause = f"HTTP {error.code}: {detail}"
+            try:
+                with error:
+                    detail = error.read().decode(errors="replace")
+            except (OSError, HTTPException, ValueError) as read_error:
+                cause = f"HTTP {error.code}: {read_error}"
+            else:
+                if (
+                    error.code < 500
+                    and error.code != 409
+                    and "job already exists" not in detail
+                ):
+                    raise RuntimeError(
+                        f"Nomad rejected registration ({error.code}): {detail}"
+                    ) from error
+                cause = f"HTTP {error.code}: {detail}"
         except (OSError, HTTPException, ValueError) as error:
             cause = str(error)
 

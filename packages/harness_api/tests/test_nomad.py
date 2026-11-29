@@ -26,7 +26,13 @@ def cluster():
     jobs = {}
     requests = []
     allocations = []
-    state = {"reads": [], "deletes": [], "get_status": None, "post_status": None}
+    state = {
+        "reads": [],
+        "deletes": [],
+        "get_status": None,
+        "post_status": None,
+        "truncated_status": None,
+    }
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, body):
@@ -38,6 +44,13 @@ def cluster():
             assert self.path == "/v1/jobs"
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(body)
+            if state["truncated_status"] is not None:
+                self.send_response(state["truncated_status"])
+                self.send_header("Content-Length", "1000")
+                self.end_headers()
+                self.wfile.write(b"job already exists")
+                self.close_connection = True
+                return
             if state["post_status"] is not None:
                 self.reply(state["post_status"], "rejected")
                 return
@@ -335,6 +348,41 @@ def test_worker_registration_rejection_is_not_uncertain(cluster, worker_inputs):
     with pytest.raises(RuntimeError, match="Nomad rejected registration"):
         backend.start_worker(*worker_inputs)
     assert not jobs and state["reads"] == []
+
+
+@pytest.mark.parametrize("worker", [False, True])
+@pytest.mark.parametrize("status", [409, 500])
+@pytest.mark.parametrize("recovery", ["matching", "unavailable", "conflicting"])
+def test_truncated_error_body_uses_registration_recovery(
+    cluster, worker_inputs, worker, status, recovery
+):
+    backend, jobs, requests, _, state = cluster
+
+    def start():
+        return (
+            backend.start_worker(*worker_inputs)
+            if worker
+            else backend.start("truncated", SPEC)
+        )
+
+    handle = start()
+    if recovery == "conflicting":
+        jobs[handle]["Meta"] = {"owner": "foreign"}
+    original = copy.deepcopy(jobs)
+    state["truncated_status"] = status
+    state["reads"].clear()
+    if recovery == "unavailable":
+        state["get_status"] = 503
+        with pytest.raises(StartOutcomeUnknown, match=handle):
+            start()
+    elif recovery == "conflicting":
+        with pytest.raises(WorkloadConflictError):
+            start()
+    else:
+        assert start() == handle
+    assert state["reads"] == [f"/v1/job/{handle}"]
+    assert jobs == original and state["deletes"] == []
+    assert len(requests) == 2 and requests[0] == requests[1]
 
 
 @pytest.mark.parametrize("job_id", ["foreign-job", "harness-" + "f" * 64])
