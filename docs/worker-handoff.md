@@ -173,7 +173,9 @@ replacement allocations. Guard/successor exit codes cannot establish the origina
 worker's success. Bound inspection checks both the fetched job and the returned
 allocation's embedded job against the saved attempt/job identity, including the
 allocation's `JobID`; a mismatch is `unavailable`
-with no attributed outcome. It rejects HTTP redirects on every inspection read,
+with no attributed outcome. For an admitted launch, inspection also checks the
+full prepared-input fingerprint on both job records, using the immutable saved
+references without requiring startup configuration or staged runtime files. It rejects HTTP redirects on every inspection read,
 so another destination receives no redirected request. Inspection makes no
 writes, launches no worker, uses no fallback
 cluster and caches no outcome. It remains a historical lookup after work authority
@@ -208,3 +210,106 @@ uv run --locked --all-packages pytest -q packages/harness_operator/tests/test_wo
 
 Historical procedures and captures remain unchanged at their recorded revisions;
 see the [archive note](README.md#historical-plans-and-evidence).
+
+## Launch through a recorded operator session
+
+The owner can delegate launch of one already-prepared attempt. This is separate
+from its worker credential, work-item delegation, assignment and completion grants.
+The operator chooses when to launch; Harness checks the exact launch grant and
+current goal revision inside the admission transaction. A launch leaves the goal
+open and creates no artifact or completion decision.
+
+After the preparation above, save an owner-controlled JSON mapping. It contains
+references to resources already prepared, never credential contents:
+
+```python
+import json
+from dataclasses import asdict
+from harness_api import PreparedLaunch
+
+configuration = {
+    attempt_id: PreparedLaunch(
+        nomad_address=binding["nomad_address"],
+        selection=asdict(selection),
+        runtime=asdict(runtime),
+        workspace_path=str(scratch.resolve()),
+        runtime_path=str(runtime_directory.resolve()),
+    )
+}
+configuration_path = workspace / "launch.json"
+configuration_path.write_text(
+    json.dumps({key: asdict(value) for key, value in configuration.items()})
+)
+```
+
+Use the `runtime` and `selection` values from the submission example, and set
+`runtime_directory` to the separate private directory you staged. `selection`
+contains `attempt_id`, optional `worker`, `model`, `effort`; explicit worker
+selection requires both model and effort. `runtime` contains `job_id`, pinned
+`image`, numeric `user`, distinct registered `workspace_volume`/`runtime_volume`,
+`mcp_url`, `auth` and optional `provider_variable`. The destination, attempt and
+job must match the saved binding. The model validates these shapes, the saved
+scratch directory and required local credential/provider files without reading
+secret bytes. Volume registration, task-user permissions and endpoint/provider
+reachability remain trusted preparation responsibilities. Launch does not
+provision resources, discover credentials or choose another destination.
+
+```sh
+operator work --workspace /absolute/path/to/new-workspace grant-launch report-1 --operator-id 1
+operator ask --workspace /absolute/path/to/new-workspace --launch-grant GRANT_ID \
+  --launch-config /absolute/path/to/new-workspace/launch.json "Launch the prepared report attempt when ready."
+operator work --workspace /absolute/path/to/new-workspace withdraw-launch GRANT_ID
+```
+
+`operator ask` and programmatic clients share
+`harness_mcp.startup.operator_mcp_arguments(workspace=..., run_id=...,
+launch_grant_id=..., launch_config=...)`. The shipped stdio module accepts those
+same explicit settings. A programmatic owner starts a recorded run with
+`GoalAPI(database).start_run(launch_grant_id=GRANT_ID)` first. Only one grant can
+bind a run. Withdrawal, unregistration or a stale revision denies later calls;
+a replacement grant needs a fresh run. Advisory sessions record direct denial in
+their run. Standalone sessions reject launch without inventing a run.
+
+The single MCP argument is `launch_attempt(attempt_id)`. Its handler calls
+`WorkAPI(database, launch_configuration=configuration).launch_attempt(attempt_id,
+call=recorded_call)`. The model resolves preparation and persists admission and
+its originating call before releasing SQLite and entering `start_worker`.
+Missing preparation and denied authority make no scheduler requests and consume
+no dispatch admission. A transaction rollback does not admit dispatch.
+
+The structured response separates `launch` from optional current `inspection`:
+
+| Field | Meaning |
+| --- | --- |
+| `launch.outcome = confirmed` | Harness saved Nomad's acceptance/retrieval of the original submission. It proves no allocation, worker success or goal completion. |
+| `launch.outcome = rejected` | Nomad definitely rejected that dispatch. Admission remains closed. |
+| `launch.outcome = unknown` | Harness could not save confirmation or definite rejection. This includes process exit after admission but before sending. |
+| `launch.originating_call` | The original recorded run/sequence; the launch also retains attempt, destination, job, exact original grant and operator. |
+| `inspection` | Replay's current scheduler observation, separate from the original launch outcome and MCP call delivery/outcome. |
+| `recovered` | A read-only inspection matched the admitted effective-input fingerprint on the job and any inspected allocation. This does not imply worker success. |
+
+`WorkAPI(database).get_attempt_launch(attempt_id)` reads the original launch fact
+without runtime configuration or scheduler access. Combine it with the existing
+`inspect_attempt_execution` for fresh-process lookup. Run history keeps requested
+and resolved attempt identities, the session's grant and the saved launch result,
+including the originating call when delivery remains unfinished.
+
+After admission, each invocation must recheck live authority and the original
+prepared inputs. Replay only reads the exact bound job. It never registers again,
+even when the job is missing, collected or unreachable. Saved confirmation stays
+`confirmed` after collection; an unconfirmed original call stays `unknown` even
+when a later read recovers a retained matching job. Replay observations belong
+to the later call and do not rewrite earlier history. Changed prepared inputs
+conflict. Restore the original configuration for inspection through replay; use
+the owner inspection API if staged resources have already been removed. A deliberate
+new execution requires a fresh prepared attempt and grant. There is no automatic
+retry loop or reconciler.
+
+
+Prepared-worker inspection uses `NomadBackend.inspect_worker(selection, runtime)`.
+It shares the existing inspector with generic/bound inspection, verifies full
+expected metadata on every job record it observes and never registers a job.
+Replay does not perform a separate preliminary job read. Unexpected internal
+dispatch errors surface as failures while retaining unknown admission; they are
+not silently classified as a normal uncertain network result. Malformed
+preparation URLs return fixed validation messages without echoing their values.

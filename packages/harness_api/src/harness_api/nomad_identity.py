@@ -18,16 +18,21 @@ def normalize_nomad_address(address: str) -> str:
         raise ValueError(
             "Supply an explicit Nomad HTTP(S) address without credentials."
         )
-    url = urlsplit(address)
-    if (
-        url.scheme not in ("http", "https")
-        or not url.hostname
-        or url.username is not None
-        or url.password is not None
-        or "?" in address
-        or "#" in address
-        or url.port == 0
-    ):
+    try:
+        url = urlsplit(address)
+        valid = (
+            url.scheme in ("http", "https")
+            and bool(url.hostname)
+            and url.username is None
+            and url.password is None
+            and "?" not in address
+            and "#" not in address
+            and url.port != 0
+        )
+    except ValueError:
+        # urllib's parser errors can include arbitrary configuration values.
+        valid = False
+    if not valid:
         raise ValueError(
             "Supply an explicit Nomad HTTP(S) address without credentials."
         )

@@ -56,6 +56,10 @@ class _NoRedirects(HTTPRedirectHandler):
         return None
 
 
+class NomadRegistrationRejected(RuntimeError):
+    """Nomad definitely rejected the create request before accepting this job."""
+
+
 class NomadBackend:
     def __init__(self, address: str, *, timeout: float = 5):
         self.address = address.rstrip("/")
@@ -96,6 +100,24 @@ class NomadBackend:
         same attempt and binding on this cluster after an uncertain reply.
         Recovery requires the job to remain retained by Nomad.
         """
+        return self._register(
+            self._worker_request(attempt, runtime_binding), follow_redirects=False
+        )
+
+    def inspect_worker(
+        self, attempt: NomadWorkerAttempt, runtime_binding: NomadWorkerRuntimeBinding
+    ) -> WorkloadStatus:
+        """Observe a prepared worker, checking its full metadata on every job read."""
+        expected = self._worker_request(attempt, runtime_binding)["Job"]["Meta"]
+        return self._inspect(
+            runtime_binding.job_id,
+            expected_attempt_id=attempt.attempt_id,
+            expected_meta=expected,
+        )
+
+    def _worker_request(
+        self, attempt: NomadWorkerAttempt, runtime_binding: NomadWorkerRuntimeBinding
+    ) -> dict:
         self._job_path(runtime_binding.job_id)
         request = render_nomad_worker_job(attempt, runtime_binding)
         job = request["Job"]
@@ -111,7 +133,7 @@ class NomadBackend:
         meta["harness_spec_sha256"] = hashlib.sha256(
             json.dumps(job, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
-        return self._register(request)
+        return request
 
     def start(self, run_id: str, spec: WorkloadSpec) -> str:
         if not isinstance(run_id, str) or not run_id.strip():
@@ -161,12 +183,12 @@ class NomadBackend:
         }
         return self._register({"Job": job, "EnforceIndex": True, "JobModifyIndex": 0})
 
-    def _register(self, request: dict) -> str:
+    def _register(self, request: dict, *, follow_redirects: bool = True) -> str:
         job = request["Job"]
         handle = job["ID"]
         path = self._job_path(handle)
         try:
-            self._request("POST", "jobs", request)
+            self._request("POST", "jobs", request, follow_redirects=follow_redirects)
             return handle
         except HTTPError as error:
             # Nomad reports a failed create-only check as an HTTP error.
@@ -175,7 +197,7 @@ class NomadBackend:
                     detail = error.read().decode(errors="replace")
             except (OSError, HTTPException, ValueError) as read_error:
                 if error.code < 500 and error.code != 409:
-                    raise RuntimeError(
+                    raise NomadRegistrationRejected(
                         f"Nomad rejected registration ({error.code}); response body could not be read."
                     ) from read_error
                 cause = f"HTTP {error.code}: {read_error}"
@@ -185,7 +207,7 @@ class NomadBackend:
                     and error.code != 409
                     and "job already exists" not in detail
                 ):
-                    raise RuntimeError(
+                    raise NomadRegistrationRejected(
                         f"Nomad rejected registration ({error.code}): {detail}"
                     ) from error
                 cause = f"HTTP {error.code}: {detail}"
@@ -193,7 +215,7 @@ class NomadBackend:
             cause = str(error)
 
         try:
-            existing = self._request("GET", path)
+            existing = self._request("GET", path, follow_redirects=follow_redirects)
         except (OSError, HTTPException, ValueError) as error:
             if isinstance(error, HTTPError):
                 error.close()
@@ -207,12 +229,19 @@ class NomadBackend:
             )
         return handle
 
-    def _check_worker_identity(self, handle: str, job: object, attempt_id: str) -> None:
+    def _check_worker_identity(
+        self,
+        handle: str,
+        job: object,
+        attempt_id: str,
+        expected_meta: dict | None = None,
+    ) -> None:
         if (
             not isinstance(job, dict)
             or not self._owns_job(handle, job)
             or job["Meta"].get("harness_execution_version") != "worker-1"
             or job["Meta"].get("harness_worker_attempt_id") != attempt_id
+            or (expected_meta is not None and job["Meta"] != expected_meta)
         ):
             raise WorkloadConflictError(
                 f"Job {handle} does not match the bound worker attempt {attempt_id}."
@@ -222,6 +251,15 @@ class NomadBackend:
         self, handle: str, *, expected_attempt_id: str | None = None
     ) -> WorkloadStatus:
         """Observe a job, optionally requiring its saved worker identity and destination."""
+        return self._inspect(handle, expected_attempt_id=expected_attempt_id)
+
+    def _inspect(
+        self,
+        handle: str,
+        *,
+        expected_attempt_id: str | None = None,
+        expected_meta: dict | None = None,
+    ) -> WorkloadStatus:
         path = self._job_path(handle)
         if expected_attempt_id is not None:
             validate_attempt_id(expected_attempt_id)
@@ -233,7 +271,7 @@ class NomadBackend:
 
         job = read(path)
         if expected_attempt_id is not None:
-            self._check_worker_identity(handle, job, expected_attempt_id)
+            self._check_worker_identity(handle, job, expected_attempt_id, expected_meta)
         # The default includes replacements and excludes older, purged job instances.
         allocations = read(f"{path}/allocations") or []
         state: ExecutionState
@@ -249,7 +287,9 @@ class NomadBackend:
                 raise WorkloadConflictError(
                     f"Allocation does not belong to the bound job {handle}."
                 )
-            self._check_worker_identity(handle, alloc.get("Job"), expected_attempt_id)
+            self._check_worker_identity(
+                handle, alloc.get("Job"), expected_attempt_id, expected_meta
+            )
         replacements = [a["ID"] for a in ordered[1:]]
         original_id = alloc["ID"]
         if alloc.get("PreviousAllocation"):

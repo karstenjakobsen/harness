@@ -45,6 +45,14 @@ from .models.goals import (
     GoalTree,
     GoalValidationError,
 )
+from .models.launch import (
+    AttemptLaunch,
+    LaunchGrant,
+    LaunchPreparationError,
+    LaunchResult,
+    PreparedLaunch,
+    read_launch_configuration,
+)
 from .models.skills import (
     SkillAPI,
     SkillCatalog,
@@ -75,7 +83,12 @@ from .models.work import (
     WorkValidationError,
 )
 from .models.work_delegation import WorkDelegationGrant
-from .nomad import NomadBackend, StartOutcomeUnknown, WorkloadConflictError
+from .nomad import (
+    NomadBackend,
+    NomadRegistrationRejected,
+    StartOutcomeUnknown,
+    WorkloadConflictError,
+)
 from .nomad_worker import (
     NomadWorkerAttempt,
     NomadWorkerRuntimeBinding,
@@ -94,6 +107,7 @@ __all__ = [
     "AttemptExecutionBinding",
     "AttemptExecutionInspection",
     "AttemptGrant",
+    "AttemptLaunch",
     "CallReference",
     "Completion",
     "CompletionGrant",
@@ -122,12 +136,17 @@ __all__ = [
     "GoalTree",
     "GoalValidationError",
     "HarnessTool",
+    "LaunchGrant",
+    "LaunchPreparationError",
+    "LaunchResult",
     "NomadBackend",
+    "NomadRegistrationRejected",
     "NomadWorkerAttempt",
     "NomadWorkerRuntimeBinding",
     "Operator",
     "OperatorAPI",
     "OperatorRun",
+    "PreparedLaunch",
     "RunNotFoundError",
     "SkillAPI",
     "SkillCatalog",
@@ -160,6 +179,7 @@ __all__ = [
     "WorkloadStatus",
     "WorkspaceInput",
     "WorkspaceStorageError",
+    "read_launch_configuration",
     "read_skill_catalog",
     "render_nomad_worker_job",
 ]

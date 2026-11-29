@@ -9,7 +9,14 @@ from typing import TextIO
 
 from pydantic import ConfigDict, TypeAdapter, with_config
 
-from harness_api import DefinitionGrant, GoalAPI, GoalDefinition, read_skill_catalog
+from harness_api import (
+    DATABASE_PATH,
+    DefinitionGrant,
+    GoalAPI,
+    GoalDefinition,
+    read_skill_catalog,
+)
+from harness_mcp.startup import operator_mcp_arguments
 
 OPERATOR_INSTRUCTIONS = """\
 You are the user's goal operator. Treat goals as flexible guidelines.
@@ -34,6 +41,12 @@ If the tool fails, say that you could not retrieve the goals.
 """
 
 ADVISORY_INSTRUCTIONS = "Keep this turn advisory. Describe goal changes as proposals.\n"
+
+LAUNCH_INSTRUCTIONS = """\
+The owner delegated launch of one prepared attempt. Decide when to use
+launch_attempt. Its result confirms submission only; leave goal completion
+for later review. Replay never dispatches another worker.
+"""
 
 DELEGATED_INSTRUCTIONS = """\
 The owner delegated completion of subgoal {goal_id} for this session.
@@ -119,16 +132,24 @@ def _run_codex(
     completion_grant_id: int | None = None,
     definition_grant: DefinitionGrant | None = None,
     run_id: int | None = None,
+    launch_grant_id: int | None = None,
+    launch_config: Path | None = None,
+    workspace: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    mcp_args = ["-P", "-m", "harness_mcp.server"]
-    if run_id is not None:
-        mcp_args.extend(["--run-id", str(run_id)])
+    mcp_args = operator_mcp_arguments(
+        workspace=workspace or Path.cwd(),
+        run_id=run_id,
+        completion_grant_id=completion_grant_id,
+        definition_grant_id=definition_grant["id"] if definition_grant else None,
+        launch_grant_id=launch_grant_id,
+        launch_config=launch_config,
+    )
     write_tool = None
-    if completion_grant_id is not None:
-        mcp_args.extend(["--completion-grant", str(completion_grant_id)])
+    if launch_grant_id is not None:
+        write_tool = "launch_attempt"
+    elif completion_grant_id is not None:
         write_tool = "complete_goal"
-    if definition_grant is not None:
-        mcp_args.extend(["--definition-grant", str(definition_grant["id"])])
+    elif definition_grant is not None:
         write_tool = definition_grant["action"]
     command = [
         "codex",
@@ -139,7 +160,7 @@ def _run_codex(
         "-c",
         f"mcp_servers.harness_mcp.command={json.dumps(sys.executable, ensure_ascii=False)}",
         "-c",
-        f"mcp_servers.harness_mcp.args={json.dumps(mcp_args)}",
+        f"mcp_servers.harness_mcp.args={json.dumps(mcp_args, ensure_ascii=False)}",
         "-c",
         f"mcp_servers.harness_mcp.cwd={json.dumps(str(Path.cwd()), ensure_ascii=False)}",
         "-c",
@@ -179,10 +200,17 @@ def ask_codex(
     *,
     completion_grant_id: int | None = None,
     definition_grant_id: int | None = None,
+    launch_grant_id: int | None = None,
+    launch_config: Path | None = None,
+    workspace: Path | None = None,
 ) -> int:
-    api = GoalAPI()
+    api = GoalAPI((workspace or Path.cwd()) / DATABASE_PATH)
     api.skills.import_catalog(read_skill_catalog())
-    run = api.start_run(completion_grant_id, definition_grant_id=definition_grant_id)
+    run = api.start_run(
+        completion_grant_id,
+        definition_grant_id=definition_grant_id,
+        launch_grant_id=launch_grant_id,
+    )
     grant = run["definition_grant"]
     if grant is not None:
         instructions = {
@@ -190,6 +218,8 @@ def ask_codex(
             "create_subgoal": SUBGOAL_INSTRUCTIONS,
             "revise_goal": REVISION_INSTRUCTIONS,
         }[grant["action"]].format(goal_id=grant["goal_id"])
+    elif launch_grant_id is not None:
+        instructions = LAUNCH_INSTRUCTIONS
     elif completion_grant_id is not None:
         instructions = DELEGATED_INSTRUCTIONS.format(goal_id=run["granted_goal_id"])
     else:
@@ -218,6 +248,9 @@ def ask_codex(
                 completion_grant_id=completion_grant_id,
                 definition_grant=grant,
                 run_id=run["id"],
+                workspace=workspace,
+                launch_grant_id=launch_grant_id,
+                launch_config=launch_config,
             )
             if reply_path is not None and result.returncode == 0:
                 print(reply_path.read_text(encoding="utf-8").rstrip())

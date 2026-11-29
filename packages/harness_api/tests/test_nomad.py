@@ -44,6 +44,11 @@ def cluster():
             assert self.path == "/v1/jobs"
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(body)
+            if location := state.get("post_redirect"):
+                self.send_response(307)
+                self.send_header("Location", location)
+                self.end_headers()
+                return
             if state["truncated_status"] is not None:
                 self.send_response(state["truncated_status"])
                 self.send_header("Content-Length", "1000")

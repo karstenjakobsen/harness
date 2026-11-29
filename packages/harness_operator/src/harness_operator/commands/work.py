@@ -133,3 +133,20 @@ def get_work_artifact(api, goal_id, output):
     with output.open("xb") as destination:
         destination.write(content)
     print_record(artifact)
+
+
+@work.command("grant-launch")
+@click.argument("attempt_id")
+@click.option("--operator-id", type=POSITIVE_INTEGER, required=True)
+@click.pass_obj
+def grant_launch(api, attempt_id, operator_id):
+    """Authorize one registered operator to launch this prepared attempt."""
+    print_record(api.grant_launch(attempt_id, operator_id))
+
+
+@work.command("withdraw-launch")
+@click.argument("grant_id", type=POSITIVE_INTEGER)
+@click.pass_obj
+def withdraw_launch(api, grant_id):
+    """Withdraw the exact launch grant; old sessions remain invalid."""
+    print_record(api.withdraw_launch_grant(grant_id))

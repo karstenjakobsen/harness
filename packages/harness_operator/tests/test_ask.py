@@ -24,7 +24,15 @@ def test_ask_connects_codex_to_workspace_mcp(monkeypatch, tmp_path):
         config = tomllib.loads("\n".join(overrides))
         assert config["mcp_servers"]["harness_mcp"] == {
             "command": sys.executable,
-            "args": ["-P", "-m", "harness_mcp.server", "--run-id", "1"],
+            "args": [
+                "-P",
+                "-m",
+                "harness_mcp.server",
+                "--workspace",
+                str(workspace),
+                "--run-id",
+                "1",
+            ],
             "cwd": str(workspace),
             "required": True,
         }
@@ -93,6 +101,8 @@ def test_cli_grants_binds_and_withdraws_completion(monkeypatch, tmp_path, capsys
             "-P",
             "-m",
             "harness_mcp.server",
+            "--workspace",
+            str(tmp_path),
             "--run-id",
             "1",
             "--completion-grant",

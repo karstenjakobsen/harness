@@ -19,6 +19,9 @@
 | `SkillAPI` | The public model for importing the workspace owner’s catalog, listing current skills, reading exact revisions and finding the run calls that read them. |
 | `GoalAPI` | The public Python interface for goals and revisions, observations, progress assessments, completion decisions and grants. It also records operator runs and MCP tool calls and serves goal activity and run history. |
 | `WorkAPI` | The public model for immutable work items, worker attempts and grants, scoped skill reads, saved artifacts and worker MCP audit calls. It checks the exact attempt authority and goal revision on worker operations. |
+| Launch grant | Owner-issued authority for one registered operator to launch one prepared attempt under its work item and goal revision. A recorded run binds its exact ID. Worker credentials and assignments do not grant launch authority. |
+| Launch admission | The durable per-attempt record committed before scheduler mutation. It preserves prepared references, destination and originating call. Admission never resets when scheduler records disappear. |
+| Original launch outcome | `confirmed`, `rejected` or `unknown` describes what Harness saved about the original submission. It is separate from current scheduler state and MCP delivery. Replay never rewrites it or registers again. |
 | Worker | One Codex or Kiro session executing one attempt in an externally launched workload. It uses workspace tools in `/workspace` and worker MCP to read its assignment and submit a file. A worker session is separate from an `operator ask` session. |
 
 ## Identity and attribution

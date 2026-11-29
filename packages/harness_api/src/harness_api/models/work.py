@@ -6,9 +6,10 @@ import re
 import secrets
 import sqlite3
 import stat
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 from http.client import HTTPException
 from pathlib import Path, PurePosixPath
@@ -17,6 +18,7 @@ from urllib.error import HTTPError
 
 from ..database import (
     ADMIN_USER_ID,
+    DATABASE_PATH,
     WorkspaceDatabase,
     WorkspaceStorageError,
     utc_timestamp,
@@ -28,6 +30,14 @@ from .activity import (
     SkillReference,
 )
 from .goals import Goal, GoalAPI
+from .launch import (
+    AttemptLaunch,
+    LaunchGrant,
+    LaunchPreparationError,
+    LaunchResult,
+    PreparedLaunch,
+    active_launch_grant,
+)
 from .skills import SkillRevision, SkillSummary, is_skill_id
 from .work_delegation import WorkDelegationGrant, active_delegation_grant
 
@@ -325,6 +335,230 @@ class WorkAPI(WorkspaceDatabase):
     """
 
     storage_error = WorkStorageError
+
+    def __init__(
+        self,
+        path: Path | str = DATABASE_PATH,
+        *,
+        launch_configuration: Mapping[str, PreparedLaunch] | None = None,
+    ) -> None:
+        super().__init__(path)
+        self._launch_configuration = deepcopy(dict(launch_configuration or {}))
+
+    def grant_launch(self, attempt_id: str, operator_id: int) -> LaunchGrant:
+        with self._write() as db:
+            attempt = self._attempt(db, attempt_id)
+            item = self._item(db, attempt["work_item_id"])
+            self._valid_binding(db, item)
+            self._validate_work_target(
+                db,
+                item["goal_id"],
+                item["goal_revision"],
+                _positive(operator_id, "Operator ID"),
+            )
+            identifier = db.execute(
+                "INSERT INTO attempt_launch_grants(attempt_id,operator_id,granted_at) VALUES (?,?,?) RETURNING id",
+                (self._attempt_row_id(db, attempt_id), operator_id, utc_timestamp()),
+            ).fetchone()[0]
+            return cast(
+                LaunchGrant, dict(active_launch_grant(db, identifier, ADMIN_USER_ID))
+            )
+
+    def get_launch_grant(self, grant_id: int) -> LaunchGrant:
+        with self._connection("ro") as db:
+            grant = active_launch_grant(
+                db, _positive(grant_id, "Launch grant ID"), ADMIN_USER_ID
+            )
+            if grant is None:
+                raise WorkAuthorizationError(
+                    "The launch grant is inactive or unavailable."
+                )
+            return cast(LaunchGrant, dict(grant))
+
+    def withdraw_launch_grant(self, grant_id: int) -> LaunchGrant:
+        with self._write() as db:
+            grant = active_launch_grant(
+                db, _positive(grant_id, "Launch grant ID"), ADMIN_USER_ID
+            )
+            if grant is None:
+                raise WorkAuthorizationError(
+                    "The launch grant is inactive or unavailable."
+                )
+            withdrawn = utc_timestamp()
+            db.execute(
+                "UPDATE attempt_launch_grants SET withdrawn_at = ? WHERE id = ?",
+                (withdrawn, grant_id),
+            )
+            return cast(LaunchGrant, dict(grant) | {"withdrawn_at": withdrawn})
+
+    def _launch_record(
+        self, db: sqlite3.Connection, attempt_id: str
+    ) -> AttemptLaunch | None:
+        row = db.execute(
+            """SELECT launch.*, grant.operator_id FROM attempt_launches AS launch
+               JOIN attempt_launch_grants AS grant ON grant.id = launch.grant_id
+               WHERE launch.attempt_id = ?""",
+            (self._attempt_row_id(db, attempt_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        binding = self._execution_binding(db, attempt_id)
+        assert (
+            binding is not None
+        )  # Admission references an immutable execution binding.
+        return AttemptLaunch(
+            attempt_id=attempt_id,
+            nomad_address=binding["nomad_address"],
+            job_id=binding["job_id"],
+            grant_id=row["grant_id"],
+            operator_id=row["operator_id"],
+            originating_call=CallReference(
+                run_id=row["run_id"], sequence=row["sequence"]
+            ),
+            admitted_at=row["admitted_at"],
+            outcome=row["outcome"],
+            finalized_at=row["finalized_at"],
+        )
+
+    def get_attempt_launch(self, attempt_id: str) -> AttemptLaunch | None:
+        """Read the original launch outcome independently of current scheduler state."""
+        with self._connection("ro") as db:
+            db.execute("BEGIN")
+            self._attempt(db, attempt_id)
+            return self._launch_record(db, attempt_id)
+
+    def launch_attempt(self, attempt_id: str, *, call: CallReference) -> LaunchResult:
+        """Admit at most one dispatch; authorized replay is strictly read-only at Nomad.
+
+        The admission transaction ends before network I/O. An interrupted process
+        leaves unknown admission permanently closed to further dispatch.
+        """
+        from ..nomad import NomadBackend, NomadRegistrationRejected, StartOutcomeUnknown
+        from ..nomad_worker import NomadWorkerAttempt, NomadWorkerRuntimeBinding
+
+        with self._write() as db:
+            context = GoalAPI._open_tool_call(db, call)
+            grant = active_launch_grant(db, context["launch_grant_id"], ADMIN_USER_ID)
+            if (
+                context["tool"] != "launch_attempt"
+                or context["target_attempt_id"] != attempt_id
+                or context["run_outcome"] != "unfinished"
+                or grant is None
+                or grant["attempt_id"] != attempt_id
+            ):
+                raise WorkAuthorizationError(
+                    "This recorded call requires the exact active attempt launch grant."
+                )
+            attempt = self._attempt(db, attempt_id)
+            self._valid_binding(db, self._item(db, attempt["work_item_id"]))
+            binding = self._execution_binding(db, attempt_id)
+            preparation = self._launch_configuration.get(attempt_id)
+            if binding is None or not isinstance(preparation, PreparedLaunch):
+                raise LaunchPreparationError(
+                    "Save an execution binding and configure complete prepared inputs for this attempt."
+                )
+            effective = preparation.effective(attempt, binding)
+            row_id = self._attempt_row_id(db, attempt_id)
+            previous = db.execute(
+                "SELECT * FROM attempt_launches WHERE attempt_id = ?", (row_id,)
+            ).fetchone()
+            if previous is not None and previous["prepared"] != effective:
+                raise WorkConflictError(
+                    "Prepared inputs conflict with the admitted launch; restore the original configuration."
+                )
+            dispatch = previous is None
+            if dispatch:
+                db.execute(
+                    "INSERT INTO attempt_launches(attempt_id,grant_id,run_id,sequence,prepared,admitted_at) VALUES (?,?,?,?,?,?)",
+                    (
+                        row_id,
+                        grant["id"],
+                        call["run_id"],
+                        call["sequence"],
+                        effective,
+                        utc_timestamp(),
+                    ),
+                )
+            linked = db.execute(
+                "SELECT * FROM run_call_launches WHERE run_id = ? AND sequence = ?",
+                (call["run_id"], call["sequence"]),
+            ).fetchone()
+            if linked is not None:
+                if linked["attempt_id"] != row_id:
+                    raise WorkConflictError("Call already links a different attempt.")
+                if linked["result"] is not None:
+                    return cast(LaunchResult, json.loads(linked["result"]))
+                if previous is not None and (
+                    previous["run_id"],
+                    previous["sequence"],
+                ) == (call["run_id"], call["sequence"]):
+                    raise WorkConflictError(
+                        "This call already admitted dispatch; use a new recorded invocation for read-only recovery."
+                    )
+            else:
+                db.execute(
+                    "INSERT INTO run_call_launches(run_id,sequence,attempt_id,grant_id) VALUES (?,?,?,?)",
+                    (call["run_id"], call["sequence"], row_id, grant["id"]),
+                )
+        # SQLite and Nomad cannot commit atomically. Only this admission's winner
+        # may enter the create-capable backend, even after a crash or collection.
+        # Use the committed snapshot, never mutable caller-owned dictionaries.
+        frozen = json.loads(effective)
+        selection = NomadWorkerAttempt(**frozen["selection"])
+        runtime = NomadWorkerRuntimeBinding(**frozen["runtime"])
+        backend = NomadBackend(binding["nomad_address"])
+        inspection = None
+        recovered = False
+        if dispatch:
+            outcome = "unknown"
+            try:
+                backend.start_worker(selection, runtime)
+            except NomadRegistrationRejected:
+                outcome = "rejected"
+            except (
+                OSError,
+                HTTPException,
+                ValueError,
+                StartOutcomeUnknown,
+                AttributeError,
+                TypeError,
+                KeyError,
+            ):
+                # The original fact is uncertainty, never an inferred rejection.
+                pass
+            else:
+                outcome = "confirmed"
+            with self._write() as db:
+                db.execute(
+                    "UPDATE attempt_launches SET outcome = ?, finalized_at = ? WHERE attempt_id = ? AND finalized_at IS NULL",
+                    (outcome, utc_timestamp(), row_id),
+                )
+        else:
+            # One inspection checks admitted inputs on both the job and the
+            # allocation's embedded job; no create-capable backend is called.
+            observed = self.inspect_attempt_execution(attempt_id)
+            recovered = observed["availability"] == "observed"
+            inspection = dict(observed)
+            if observed["status"] is not None:
+                inspection["status"] = asdict(observed["status"])
+        with self._write() as db:
+            launch = self._launch_record(db, attempt_id)
+            assert launch is not None
+            result = LaunchResult(
+                launch=launch,
+                inspection=inspection,
+                recovered=recovered,
+            )
+            # A concurrently repeated invocation cannot replace its saved result.
+            db.execute(
+                "UPDATE run_call_launches SET result = ? WHERE run_id = ? AND sequence = ? AND result IS NULL",
+                (json.dumps(result), call["run_id"], call["sequence"]),
+            )
+            saved = db.execute(
+                "SELECT result FROM run_call_launches WHERE run_id = ? AND sequence = ?",
+                (call["run_id"], call["sequence"]),
+            ).fetchone()[0]
+            return cast(LaunchResult, json.loads(saved))
 
     @property
     def database_path(self) -> Path:
@@ -806,11 +1040,17 @@ class WorkAPI(WorkspaceDatabase):
         """Observe the saved destination without changing workspace or scheduler state."""
         # The backend imports the shared attempt validator from this module.
         from ..nomad import NomadBackend
+        from ..nomad_worker import NomadWorkerAttempt, NomadWorkerRuntimeBinding
 
         with self._connection("ro") as db:
             db.execute("BEGIN")
             self._attempt(db, attempt_id)
             binding = self._execution_binding(db, attempt_id)
+            launch = db.execute(
+                "SELECT prepared FROM attempt_launches WHERE attempt_id = ?",
+                (self._attempt_row_id(db, attempt_id),),
+            ).fetchone()
+            prepared = json.loads(launch["prepared"]) if launch is not None else None
         result = AttemptExecutionInspection(
             attempt_id=attempt_id,
             binding=binding,
@@ -822,9 +1062,15 @@ class WorkAPI(WorkspaceDatabase):
             return result
         backend = NomadBackend(binding["nomad_address"])
         try:
-            result["status"] = backend.inspect(
-                binding["job_id"], expected_attempt_id=binding["attempt_id"]
-            )
+            if prepared is not None:
+                result["status"] = backend.inspect_worker(
+                    NomadWorkerAttempt(**prepared["selection"]),
+                    NomadWorkerRuntimeBinding(**prepared["runtime"]),
+                )
+            else:
+                result["status"] = backend.inspect(
+                    binding["job_id"], expected_attempt_id=binding["attempt_id"]
+                )
         except HTTPError as error:
             error.close()
             job_url = f"{backend.address}/v1/{nomad_job_path(binding['job_id'])}"

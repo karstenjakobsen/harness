@@ -40,7 +40,7 @@ The operator-facing argument remains **only `attempt_id`**. Input sources are:
 | `auth`, optional `provider_variable` | Trusted provider-delivery configuration supported by the existing renderer. The preparer stages private runtime files or the referenced Nomad Variable beforehand. Provider authentication and the worker MCP credential are separate authorities. |
 | Credential contents and workspace bytes | Trusted preparation, outside tool arguments, launch records and job metadata. Existing APIs can bind scratch and issue the attempt credential; they do not supply provider credentials, clone the checkout or provision volumes at launch. |
 
-**Missing today:** a production resolver from an attempt ID to the complete
+**At the pre-slice boundary, missing:** a production resolver from an attempt ID to the complete
 trusted worker/runtime inputs. The first slice should supply a small explicit
 configuration mapping or resolver through trusted application/session setup.
 The public launch operation uses it; the MCP handler must not assemble jobs,
@@ -97,9 +97,13 @@ selection/runtime inputs. A repeated MCP invocation is a new recorded call and
 must recheck its exact authority. An authorized identical replay uses the
 existing retained-job recovery path; changed inputs conflict. It never silently
 creates a fresh attempt, chooses another cluster or restarts a retained job.
-Recovery still depends on Nomad retaining its records; a missing job is not proof
-that submission never happened, and this contract adds no exactly-once guarantee
-after collection or automatic retry mechanism. A returned handle establishes
+Recovery observations depend on Nomad retaining its records. A durable dispatch
+admission permits only its first caller to enter create-capable submission. After
+admission, replay is read-only even if the job is missing or collected. Saved
+confirmation remains `confirmed`; without saved confirmation the original outcome
+remains `unknown`. A later observation never rewrites that fact or permits another
+registration. This prevents automatic redispatch, without promising atomic commit
+across SQLite and Nomad or exactly-once worker execution. A returned handle establishes
 submission/retrieval, not worker success, artifact delivery or goal completion.
 
 The first actual slice should prove **one authorized recorded MCP launch call,
@@ -177,3 +181,7 @@ I traced the shipped entrypoints at `02c8e22`. **I found no production path that
 **My recommendation:** settle the recorded-run rule before adding the first MCP launch tool. Remove the Kiro probe and fix the shared skill wording in a small worker cleanup. I wouldn’t open a broad refactor or add a new architecture-test framework for these findings.
 
 This was a source and consumer-path inspection. I independently ran **29 focused architecture, worker-entrypoint, CLI handoff and worker-MCP tests**. All passed. I didn’t run a live AI session or a Nomad job for this review.
+
+Slice 21 implements this boundary with owner-controlled `PreparedLaunch` mappings,
+`WorkAPI.launch_attempt`, an exact attempt launch grant and shared stdio startup
+configuration. See the [current caller walkthrough](../worker-handoff.md#launch-through-a-recorded-operator-session).

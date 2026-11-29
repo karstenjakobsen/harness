@@ -150,13 +150,14 @@ CREATE TABLE operator_runs (
     definition_grant_id INTEGER REFERENCES goal_definition_grants(id)
         CHECK (definition_grant_id IS NULL OR completion_grant_id IS NULL),
     delegation_grant_id INTEGER REFERENCES work_delegation_grants(id),
+    launch_grant_id INTEGER REFERENCES attempt_launch_grants(id),
     started_at TEXT NOT NULL,
     finished_at TEXT,
     outcome TEXT NOT NULL DEFAULT 'unfinished'
         CHECK (outcome IN ('unfinished', 'succeeded', 'failed')),
     CHECK ((outcome = 'unfinished') = (finished_at IS NULL)),
     CHECK ((completion_grant_id IS NOT NULL) + (definition_grant_id IS NOT NULL)
-        + (delegation_grant_id IS NOT NULL) <= 1)
+        + (delegation_grant_id IS NOT NULL) + (launch_grant_id IS NOT NULL) <= 1)
 ) STRICT;
 
 CREATE TABLE run_calls (
@@ -164,9 +165,11 @@ CREATE TABLE run_calls (
     sequence INTEGER NOT NULL CHECK (sequence > 0),
     tool TEXT NOT NULL CHECK (tool IN (
         'list_goals', 'get_goal_tree', 'get_goal_progress', 'complete_goal', 'create_goal', 'create_subgoal', 'revise_goal',
-        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work'
+        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'launch_attempt'
     )),
     -- Requested IDs can be invalid or belong to a different owner.
+    resolved_attempt_id INTEGER REFERENCES work_attempts(id),
+    target_attempt_id TEXT CHECK (target_attempt_id IS NULL OR tool = 'launch_attempt'),
     target_goal_id INTEGER CHECK (target_goal_id > 0),
     target_skill_id TEXT CHECK (target_skill_id IS NULL OR tool = 'read_skill'),
     target_revision INTEGER CHECK (target_revision > 0),
@@ -419,3 +422,49 @@ CREATE TRIGGER keep_system_admin BEFORE DELETE ON users WHEN OLD.id = 1
 BEGIN
     SELECT RAISE(ABORT, 'The system user admin cannot be deleted.');
 END;
+
+-- Launch authority is distinct from worker credentials and work delegation.
+CREATE TABLE attempt_launch_grants (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    attempt_id INTEGER NOT NULL REFERENCES work_attempts(id),
+    operator_id INTEGER NOT NULL REFERENCES operators(id),
+    granted_at TEXT NOT NULL,
+    withdrawn_at TEXT
+) STRICT;
+
+-- Admission is committed before network I/O. Unknown includes an interrupted
+-- process before sending; it is never permission to dispatch again.
+CREATE TABLE attempt_launches (
+    attempt_id INTEGER PRIMARY KEY REFERENCES work_attempt_executions(attempt_id),
+    grant_id INTEGER NOT NULL REFERENCES attempt_launch_grants(id),
+    run_id INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    prepared TEXT NOT NULL CHECK (json_type(prepared) = 'object'),
+    admitted_at TEXT NOT NULL,
+    outcome TEXT NOT NULL DEFAULT 'unknown' CHECK (outcome IN ('unknown','confirmed','rejected')),
+    finalized_at TEXT,
+    FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)
+) STRICT;
+CREATE TABLE run_call_launches (
+    run_id INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    attempt_id INTEGER NOT NULL REFERENCES attempt_launches(attempt_id),
+    grant_id INTEGER NOT NULL REFERENCES attempt_launch_grants(id),
+    result TEXT CHECK (json_type(result) = 'object'),
+    PRIMARY KEY (run_id, sequence),
+    FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER retain_launch BEFORE DELETE ON attempt_launches
+BEGIN SELECT RAISE(ABORT, 'Launch admission is retained'); END;
+CREATE TRIGGER immutable_launch BEFORE UPDATE ON attempt_launches
+WHEN OLD.attempt_id != NEW.attempt_id OR OLD.grant_id != NEW.grant_id
+ OR OLD.run_id != NEW.run_id OR OLD.sequence != NEW.sequence
+ OR OLD.prepared != NEW.prepared OR OLD.admitted_at != NEW.admitted_at
+ OR OLD.finalized_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'Launch intent and finalized outcome are immutable'); END;
+CREATE TRIGGER retain_launch_call BEFORE DELETE ON run_call_launches
+BEGIN SELECT RAISE(ABORT, 'Launch calls are retained'); END;
+CREATE TRIGGER immutable_launch_call BEFORE UPDATE ON run_call_launches
+WHEN OLD.result IS NOT NULL OR OLD.run_id != NEW.run_id OR OLD.sequence != NEW.sequence
+ OR OLD.attempt_id != NEW.attempt_id OR OLD.grant_id != NEW.grant_id
+BEGIN SELECT RAISE(ABORT, 'Launch call results are immutable'); END;

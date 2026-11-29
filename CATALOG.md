@@ -13,6 +13,7 @@ Add `--help` to any command or group to see its options.
 | `operator register` | Starts Codex device sign-in and displays the verification link and one-time code. |
 | `operator ask [--trace-file PATH] [MESSAGE]` | Opens an advisory session and prints its reply. The optional flag saves the Codex event stream, including MCP calls, to a new file. |
 | `operator ask --completion-grant GRANT_ID [--trace-file PATH] [MESSAGE]` | Opens a session that can complete the specific subgoal covered by the active grant. |
+| `operator ask --workspace PATH --launch-grant GRANT_ID --launch-config PATH [MESSAGE]` | Opens a recorded session that may launch the single prepared attempt covered by that exact grant and owner runtime configuration. |
 | `operator ask --definition-grant GRANT_ID [--trace-file PATH] [MESSAGE]` | Opens a session that can create top-level goals, create draft children under one parent, or revise one goal, according to its grant. |
 
 Today, `operator ask` can read goals with `list_goals`, `get_goal_tree` and
@@ -21,7 +22,9 @@ and earlier runs with `get_goal_activity` and `get_run`. Both tools require a
 recorded run and save references to the records they expose.
 The assistant can weigh the evidence, suggest completion or ask what
 is missing. To act on its advice, the local owner uses `operator goal complete`.
-Named registration creates a workspace record. Ordinary ask sessions remain advisory.
+Named registration creates a workspace record. Ordinary ask sessions remain advisory. `operator ask --workspace PATH` selects
+the same explicit destination for call history, launch authority and work. A run
+can bind only one completion, definition, delegation or launch grant.
 
 Before starting each run, `operator ask` imports the committed Harness skill
 catalog into the selected workspace. A recorded session can discover descriptions
@@ -145,6 +148,8 @@ skill catalog and records exact revisions.
 | `operator work prepare WORK_ITEM_ID --attempt-id ID` | Persists an attempt and returns its `id` and `work_item_id`, plus saved attempt metadata. An identical retry returns the same attempt. Reusing the ID for another work item conflicts. Works offline. |
 | `operator work bind-scratch ATTEMPT_ID PATH` | Binds an existing directory to the attempt for MCP file submissions. Resolved directories must be disjoint across attempts. Equal, ancestor and descendant paths conflict. A repeated binding to the same resolved path returns the attempt after checking for overlaps. Another path conflicts. |
 | `operator work issue-credential ATTEMPT_ID --output NEW_PATH` | Writes a fresh credential to a new mode-0600 file and returns grant metadata. Preserves existing files. Replaces any active grant with the new grant. |
+| `operator work grant-launch ATTEMPT_ID --operator-id ID` | Issues a distinct attempt-scoped launch grant to a registered operator, tied to its work item and goal revision. |
+| `operator work withdraw-launch GRANT_ID` | Withdraws the exact launch grant. Regranting requires a fresh session. |
 | `operator work revoke-credential ATTEMPT_ID` | Revokes the active grant. Existing connections and saved-result retries recheck authority. |
 | `operator work serve-mcp [--host ADDRESS] [--port PORT] [--allowed-host HOST]...` | Serves authenticated worker MCP at `/mcp`. Defaults to `127.0.0.1:8001`. Use Ctrl-C or SIGTERM to stop. |
 | `operator work show ATTEMPT_ID` | Calls `WorkAPI.get_attempt_details` to read persisted `attempt`, `work_item`, worker MCP `calls` and saved `artifact` metadata in one SQLite read snapshot. Runtime fields may be null. `trace_path` is null. |
@@ -175,17 +180,23 @@ for the FastAPI contracts and [identity and attribution](TERMINOLOGY.md#identity
 | `GoalAPI` | Goals/revisions, observations, assessments, decisions, grants, operator runs and call history. |
 | `SkillAPI`, `read_skill_catalog` | Committed catalog import, exact revision reads and their provenance. |
 | `WorkAPI` | Immutable work items, delegated creation, attempts, scratch bindings, credential grants, worker calls and saved artifacts. |
+| `WorkAPI.grant_launch/withdraw_launch_grant/launch_attempt/get_attempt_launch` | Owner-managed launch authority, recorded-call admission with trusted `PreparedLaunch` inputs, and durable original outcome lookup. Replay never registers another job. [Launch walkthrough](docs/worker-handoff.md#launch-through-a-recorded-operator-session) |
 | `WorkAPI.bind_attempt_execution/inspect_attempt_execution` | Save an attempt's intended Nomad cluster/job before submission and inspect that destination after reopening the workspace. [Caller walkthrough](docs/worker-handoff.md#save-the-destination-before-submitting) |
 | `NomadWorkerAttempt`, `NomadWorkerRuntimeBinding`, `render_nomad_worker_job` | Pure worker job rendering from explicit selection and prepared bindings; no database, credential lookup or dispatch. [Inputs](docs/worker-handoff.md#render-a-nomad-worker-job) |
 | `NomadBackend.start_worker(attempt, runtime_binding)` | Submit the complete rendered worker job with the allocation guard; return the binding's job ID for `inspect`/`stop`. [Submission contract](docs/worker-handoff.md#submit-a-prepared-worker-job) |
+| `NomadBackend.inspect_worker(attempt, runtime_binding)` | Read-only inspection against the full prepared-input fingerprint, checked on both the job and allocation's embedded job. Uses the shared inspector and never registers. |
 | `WorkloadSpec`, `NomadBackend.start/inspect/stop` | Submit and observe the separate digest-pinned workload contract on a caller-selected cluster. [Local Nomad](docs/local-nomad.md) |
 
 The renderer remains pure. Trusted Python worker submission now connects it to
 Nomad; generic `WorkloadSpec` submission retains its existing contract. The trusted
 caller assigns one cluster and job ID per attempt and reuses both after a timeout
 or lost reply. `stop` refuses jobs without recognized Harness bookkeeping.
-There is no `launch_attempt` operation or operator delegation MCP tool yet. Owner
-CLI work commands retain their current contracts.
+Recorded operator MCP now exposes `launch_attempt(attempt_id)` for one prepared
+attempt under an exact launch grant. It requires an explicit workspace, recorded
+run and trusted runtime configuration; advisory and standalone invocation is
+denied before any scheduler request. There is no operator work-delegation MCP
+tool yet. Launch admission prevents a second dispatch after collection or a lost
+reply, while raw backend submission retains its separate trusted-caller contract.
 
 ## MCP tools
 
@@ -199,6 +210,7 @@ attempt and exact grant.
 | Operator reads | `list_goals`, `get_goal_tree`, `get_goal_progress`, `list_skills`, `read_skill` |
 | Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
 | Definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target |
+| Launch grants | `launch_attempt(attempt_id)`; recorded run, exact active attempt grant and current goal revision; trusted prepared inputs supplied at startup |
 | Completion grants | `complete_goal`; exact subgoal, current revision, citations and rationale |
 | Worker | `get_work_brief`, `list_skills`, `read_skill`, `submit_work_result`; credential-bound attempt authority |
 

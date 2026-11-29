@@ -147,3 +147,13 @@ the CLI, verifies MCP reads and delegated writes, and checks the replies. The
 shared history test follows a revision to its committing call and a separate
 operator's history read over HTTP.
 Test teardown removes the workspace and its database even if an assertion fails.
+
+
+Recorded launch runs also expose nullable `launch_grant_id`. A `launch_attempt`
+call retains `target_attempt_id`, owner-visible `resolved_attempt_id`, the exact
+session launch grant and `launch` result. The latter separates the original
+submission outcome and originating call from replay's current inspection. These
+fields survive interrupted delivery and scheduler collection; launch does not
+change a goal's lifecycle status. HTTP offers history reads for this audit, while
+launch admission is the public Python/recorded MCP operation described in the
+[worker guide](worker-handoff.md#launch-through-a-recorded-operator-session).
