@@ -21,7 +21,7 @@ require a compatible installed Codex CLI and existing sign-in. Use
 
 ## Create and inspect a goal
 
-This example starts no AI session:
+Register an operator and use its MCP tools without starting an AI session:
 
 ```sh
 operator_cli="$PWD/.venv/bin/operator"
@@ -34,9 +34,9 @@ workspace=$(mktemp -d)
   --json '{"goal_id":1}'
 ```
 
-The first goal in this empty workspace has ID 1 and revision 1, with status
-`draft`. Use returned IDs in later commands. All three commands accept the same
-`--workspace PATH`; the default is the working directory. The database is
+The first goal in this empty workspace has ID 1, revision 1 and status `draft`.
+Use returned IDs in later commands. All commands accept `--workspace PATH`,
+which defaults to the working directory; the database is
 `.harness/goals.sqlite3` beneath that workspace.
 
 To let a signed-in assistant choose the same MCP tools conversationally:
@@ -52,7 +52,7 @@ remains advisory. [Session and Kiro setup](docs/operator.md#register-once-and-sa
 explains authority, revocation and recorded calls. Use a fresh workspace after an
 incompatible schema change. Historical evidence runs at its recorded revision.
 
-## Supported interfaces
+## Documentation
 
 - [Command and operation catalog](CATALOG.md): CLI, MCP, public Python and Make.
 - [Terminology and attribution](TERMINOLOGY.md): identities, authority and state.
@@ -62,14 +62,6 @@ incompatible schema change. Historical evidence runs at its recorded revision.
 - [Local Nomad cluster](docs/local-nomad.md): prerequisites, lifecycle and teardown.
 - [HTTP API and activity](docs/http-api.md): routes, response contracts and audit.
 - [Engineering guidance](AGENTS.md) and [historical evidence](docs/README.md).
-
-`render_nomad_worker_job` returns an inspectable worker job without executing it.
-A trusted Python caller can submit prepared worker resources through
-`NomadBackend.start_worker(attempt, runtime_binding)` and use its returned job ID
-with `inspect` and `stop`. Generic `start(run_id, WorkloadSpec)` remains available.
-The operator's `launch_attempt` tool submits an already-prepared attempt under
-its recorded authority; see the [launch workflow](docs/worker-handoff.md#launch-through-a-recorded-operator-session).
-The owner prepares resources and credentials before launch.
 
 ## Verification
 
