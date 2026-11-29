@@ -173,4 +173,4 @@ creation remains a public Python operation. Run inspection uses the same
 
 Container exit code and artifact submission are separate recorded outcomes.
 Neither completes or revises the goal. The operator reviews the retained result
-and makes any completion decision separately. [Worker commands](CATALOG.md#worker-assignments)
+and makes any completion decision separately. [Worker commands](docs/worker-handoff.md)

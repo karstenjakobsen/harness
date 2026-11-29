@@ -115,3 +115,19 @@ run, and the developer cluster was left alone.
 [review capture](SLICE25_REVIEW_EVIDENCE.md) preserve the final candidate hashes,
 checks, initial failures and corrections. Earlier evidence and concurrent user
 edits were preserved; this review performed no Git staging or commit.
+
+## Workspace review follow-up — 2026-11-29
+
+`ask` resolves the selected workspace before opening its database and uses that
+same absolute destination for the Codex process, MCP working directory and MCP
+workspace argument. A cold installed-CLI regression invokes `ask` from another
+project with a relative workspace path. Its stand-in Codex reads the selected
+project's README and reports both process and MCP configuration paths; the run
+is saved only in the selected workspace. The test failed on the caller's working
+directory before the fix and passed afterward. All seven launcher tests pass.
+
+The command catalog documents file-read destination selection. The terminology
+link for worker commands now points to the supported worker handoff guide.
+Verification is captured by the supplemental
+[workspace evidence script](SLICE25_WORKSPACE_EVIDENCE.sh) and
+[capture](SLICE25_WORKSPACE_EVIDENCE.md); existing evidence remains unchanged.

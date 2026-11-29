@@ -118,6 +118,7 @@ def _run_codex(
     message: str,
     instructions: str,
     *,
+    workspace: Path,
     trace: TextIO | None = None,
     reply_path: Path | None = None,
     completion_grant_id: int | None = None,
@@ -126,10 +127,9 @@ def _run_codex(
     run_id: int | None = None,
     launch_grant_id: int | None = None,
     launch_config: Path | None = None,
-    workspace: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     mcp_args = operator_mcp_arguments(
-        workspace=workspace or Path.cwd(),
+        workspace=workspace,
         run_id=run_id,
         completion_grant_id=completion_grant_id,
         definition_grant_id=definition_grant_id,
@@ -147,7 +147,7 @@ def _run_codex(
         "-c",
         f"mcp_servers.harness_mcp.args={json.dumps(mcp_args, ensure_ascii=False)}",
         "-c",
-        f"mcp_servers.harness_mcp.cwd={json.dumps(str(Path.cwd()), ensure_ascii=False)}",
+        f"mcp_servers.harness_mcp.cwd={json.dumps(str(workspace), ensure_ascii=False)}",
         "-c",
         "mcp_servers.harness_mcp.required=true",
         "--sandbox",
@@ -166,6 +166,7 @@ def _run_codex(
         command.extend(["--json", "--output-last-message", str(reply_path)])
     result = subprocess.run(
         [*command, "-"],
+        cwd=workspace,
         input=f"{instructions}\nUser message:\n{message}",
         encoding="utf-8",
         stdout=trace,
@@ -188,7 +189,8 @@ def ask_codex(
     workspace: Path | None = None,
     operator_name: str | None = None,
 ) -> int:
-    api = GoalAPI((workspace or Path.cwd()) / DATABASE_PATH)
+    workspace = (workspace or Path.cwd()).resolve()
+    api = GoalAPI(workspace / DATABASE_PATH)
     api.skills.import_catalog(read_skill_catalog())
     run = api.start_run(
         completion_grant_id,

@@ -1,7 +1,9 @@
+import json
 import os
 import stat
 import subprocess
 import sys
+import sysconfig
 import tomllib
 from dataclasses import replace
 from itertools import pairwise
@@ -9,8 +11,60 @@ from pathlib import Path
 
 import pytest
 
-from harness_api import GoalAPI, OperatorAPI, RunNotFoundError, read_skill_catalog
+from harness_api import (
+    DATABASE_PATH,
+    GoalAPI,
+    OperatorAPI,
+    RunNotFoundError,
+    read_skill_catalog,
+)
 from harness_operator import ask_codex, main
+
+
+def test_cold_ask_uses_selected_workspace_for_codex_and_mcp(tmp_path):
+    caller = tmp_path / "caller"
+    selected = tmp_path / 'selected "workspace" 🌱'
+    binaries = tmp_path / "bin"
+    for directory in (caller, selected, binaries):
+        directory.mkdir()
+    (caller / "README.md").write_text("Wrong project")
+    (selected / "README.md").write_text("Selected project")
+    codex = binaries / "codex"
+    codex.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys, tomllib\n"
+        "from itertools import pairwise\n"
+        "from pathlib import Path\n"
+        "config = tomllib.loads('\\n'.join(value for flag, value "
+        "in pairwise(sys.argv) if flag == '-c'))\n"
+        "print(json.dumps({'cwd': str(Path.cwd()), "
+        "'readme': Path('README.md').read_text(), "
+        "'mcp': config['mcp_servers']['harness_mcp']}))\n"
+    )
+    codex.chmod(0o700)
+    result = subprocess.run(
+        [
+            str(Path(sysconfig.get_path("scripts")) / "operator"),
+            "ask",
+            "--workspace",
+            str(Path("..") / selected.name),
+            "Read the workspace README.",
+        ],
+        cwd=caller,
+        env={**os.environ, "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    observed = json.loads(result.stdout)
+    assert observed["cwd"] == str(selected)
+    assert observed["readme"] == "Selected project"
+    assert observed["mcp"]["cwd"] == str(selected)
+    arguments = observed["mcp"]["args"]
+    assert arguments[arguments.index("--workspace") + 1] == str(selected)
+    assert GoalAPI(selected / DATABASE_PATH).get_run(1)["outcome"] == "succeeded"
+    assert not (caller / DATABASE_PATH).exists()
 
 
 def test_ask_connects_codex_to_workspace_mcp(monkeypatch, tmp_path):

@@ -9,6 +9,8 @@ root, `uv run --locked --package harness-operator operator` also works.
 
 All three commands accept `--workspace PATH`, defaulting to the caller's working
 directory. The database is `.harness/goals.sqlite3` beneath that destination.
+For `ask`, that resolved destination is also the working directory for Codex and
+its operator MCP subprocess, so workspace file reads use the selected project.
 The CLI always uses the built-in owner `admin`. It does not contact the HTTP API.
 
 | Command | What it does |
