@@ -454,9 +454,7 @@ def test_delegated_operator_decides_when_membership_evidence_is_sufficient(
             response = client.get(f"/runs/{run_id}")
             response.raise_for_status()
             discovered.append(response.json())
-        first_http, second_http = sorted(
-            discovered, key=lambda record: record["started_at"]
-        )
+        first_http, second_http = sorted(discovered, key=lambda record: record["id"])
         assert _returned_progress(first_http, goal_id, child["revision"], original)
         assert all(call["tool"] != "complete_goal" for call in first_http["calls"])
         _assert_audited_completion(
