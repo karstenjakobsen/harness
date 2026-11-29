@@ -78,23 +78,21 @@ def test_one_planning_conversation_saves_a_tree_a_fresh_session_retrieves(tmp_pa
     workspace.mkdir()
     run = operator_cli(workspace)
     operator = json.loads(run("register", "planner"))
-    grant = json.loads(run("goal", "grant-planning", operator["id"]))
-    assert grant["action"] == "plan_goals" and grant["goal_id"] is None
     api = GoalAPI(workspace / DATABASE_PATH)
     assert api.list_goals() == []
 
     plan_trace = tmp_path / "plan.jsonl"
     reply = run(
         "ask",
-        "--definition-grant",
-        grant["id"],
+        "--operator",
+        "planner",
         "--trace-file",
         plan_trace,
         REQUEST,
     )
 
     (plan_run,) = [api.get_run(1)]
-    assert plan_run["definition_grant"] == grant
+    assert plan_run["definition_grant"] is None
     assert plan_run["operator_id"] == operator["id"]
     assert plan_run["outcome"] == "succeeded"
     commits = [c for c in plan_run["calls"] if c["committed_revision"]]
@@ -156,7 +154,7 @@ def test_one_planning_conversation_saves_a_tree_a_fresh_session_retrieves(tmp_pa
 
     print(f"\nPlanning reply\n{reply.strip()}\n\nAdvisory reply\n{answer.strip()}")
     print(
-        f"Grant {grant['id']} (plan_goals), operator {operator['id']}, run 1 → "
+        f"Named operator {operator['id']}, run 1 → "
         f"root {root_id}, {len(children)} draft child(ren); run 2 advisory read."
     )
     for goal_id, goal in tree.items():

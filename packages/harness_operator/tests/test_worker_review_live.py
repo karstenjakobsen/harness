@@ -6,6 +6,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import sysconfig
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -13,7 +14,7 @@ from time import monotonic, sleep
 
 import httpx
 import pytest
-from launch_support import invoke_stdio, owner_command
+from launch_support import invoke_stdio
 from test_nomad_worker_live import api, ready_client
 from test_work_review import domain_snapshot
 from test_worker_review import BRIEF, CITIES, prepare_review_owner
@@ -53,11 +54,12 @@ def test_launched_worker_delivery_review(prepared_worker, tmp_path):
         service_log.open("w") as output,
         subprocess.Popen(
             [
-                str(executable),
-                "work",
+                sys.executable,
+                "-P",
+                "-m",
+                "harness_mcp.worker",
                 "--workspace",
                 str(owner),
-                "serve-mcp",
                 "--host",
                 "0.0.0.0",
                 "--port",
@@ -108,14 +110,7 @@ def test_launched_worker_delivery_review(prepared_worker, tmp_path):
             runtime = replace(seeded_runtime, auth="auth-json", mcp_url=endpoint)
             selection = NomadWorkerAttempt(attempt)
             work.bind_attempt_execution(attempt, address, runtime.job_id)
-            grant = owner_command(
-                owner,
-                "work",
-                "grant-launch",
-                attempt,
-                "--operator-id",
-                item["operator_id"],
-            )
+            grant = work.grant_launch(attempt, item["operator_id"])
             config = tmp_path / "launch.json"
             config.write_text(
                 json.dumps(

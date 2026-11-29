@@ -161,6 +161,20 @@ class OperatorAPI(WorkspaceDatabase):
             mission = _text(mission, "Mission")
         with self._write() as connection:
             _get_user(connection, owner_user_id)
+            existing = connection.execute(
+                "SELECT * FROM operators WHERE owner_user_id = ? AND name = ? AND deleted_at IS NULL",
+                (owner_user_id, name),
+            ).fetchall()
+            if len(existing) > 1:
+                raise AccountConflictError(
+                    "Operator name has multiple active registrations."
+                )
+            if existing:
+                if existing[0]["mission"] != mission:
+                    raise AccountConflictError(
+                        "Operator already registered with a different mission."
+                    )
+                return _operator(existing[0])
             row = connection.execute(
                 """INSERT INTO operators (owner_user_id, name, mission) VALUES (?, ?, ?)
                     RETURNING *""",

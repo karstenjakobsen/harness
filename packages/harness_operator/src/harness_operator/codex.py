@@ -7,12 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TextIO
 
-from pydantic import ConfigDict, TypeAdapter, with_config
-
 from harness_api import (
     DATABASE_PATH,
     GoalAPI,
-    GoalDefinition,
     read_skill_catalog,
 )
 from harness_mcp.startup import operator_mcp_arguments
@@ -112,46 +109,15 @@ how to proceed. Ask for clarification when needed. Report the saved goal ID and
 revision and describe the changed fields. A reply-only proposal has no saved revision.
 """
 
-DRAFT_INSTRUCTIONS = """\
-Draft a goal from the user's request. Keep the definition light and provisional.
-Decide duration and assessment type independently.
-Duration describes the kind of goal: one_time for a result verified once, or standing for ongoing maintenance.
-Use duration_days for the stated time window in whole days. For "track food for seven days", use 7.
-Leave duration_days null if the user has not specified a time window.
-Use target_distinct_dates for an explicit count of distinct dates confirmed by the owner.
-Use window_start (YYYY-MM-DD) for the stated start of a window with a duration.
-For seven distinct dates within fourteen days, set target_distinct_dates to 7 and duration_days to 14.
-Assessment is objective for a checkable result, judgment for human judgment, or mixed if both matter.
-Describe the desired outcome, what would count as success, and how to assess it when clear.
-Leave uncertain fields null. Ask one focused question if the goal needs clarification.
-Preserve the user's intent and leave review timing unspecified unless the user supplied it.
-Return a draft definition only. Do not carry out the goal or run checks.
-"""
-
-
-@with_config(ConfigDict(extra="forbid", strict=True))
-class GoalDraft(GoalDefinition):
-    title: str
-    clarification: str | None
-
-
-GOAL_DRAFT = TypeAdapter(GoalDraft)
-
 
 def exit_code(returncode: int) -> int:
     return returncode if returncode >= 0 else 128 - returncode
-
-
-def register_codex() -> int:
-    result = subprocess.run(["codex", "login", "--device-auth"], check=False)
-    return exit_code(result.returncode)
 
 
 def _run_codex(
     message: str,
     instructions: str,
     *,
-    schema: Path | None = None,
     trace: TextIO | None = None,
     reply_path: Path | None = None,
     completion_grant_id: int | None = None,
@@ -196,15 +162,13 @@ def _run_codex(
                 f'mcp_servers.harness_mcp.tools.{write_tool}.approval_mode="approve"',
             ]
         )
-    if schema is not None:
-        command.extend(["--output-schema", str(schema)])
     if reply_path is not None:
         command.extend(["--json", "--output-last-message", str(reply_path)])
     result = subprocess.run(
         [*command, "-"],
         input=f"{instructions}\nUser message:\n{message}",
         encoding="utf-8",
-        stdout=subprocess.PIPE if schema is not None else trace,
+        stdout=trace,
         stderr=subprocess.PIPE,
         check=False,
     )
@@ -284,12 +248,3 @@ def ask_codex(
         raise
     api.finish_run(run["id"], "succeeded" if result.returncode == 0 else "failed")
     return exit_code(result.returncode)
-
-
-def generate_goal_draft(message: str) -> GoalDraft:
-    with TemporaryDirectory(prefix="harness-goal-") as directory:
-        schema = Path(directory) / "draft.json"
-        schema.write_text(json.dumps(GOAL_DRAFT.json_schema()), encoding="utf-8")
-        result = _run_codex(message, DRAFT_INSTRUCTIONS, schema=schema)
-    result.check_returncode()
-    return GOAL_DRAFT.validate_json(result.stdout)

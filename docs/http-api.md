@@ -5,7 +5,7 @@
 Run `make api` from the workspace root to serve the workspace API. Open
 [the API docs](http://127.0.0.1:8000/docs) to try the endpoints.
 
-Use `operator goal list` to list the current workspace’s goals. To list goals
+Use `operator call --operator NAME list_goals` to list the current workspace’s goals. To list goals
 from a running HTTP server, request its `/goals` endpoint directly.
 
 ```sh
@@ -32,6 +32,11 @@ curl --fail --silent --show-error http://127.0.0.1:8000/goals
 | `GET` | `/skills/{skill_id}/revisions/{revision}/reads` | List owner-visible `{run_id, sequence}` pairs for calls that returned the full revision |
 | `POST` | `/goals/{goal_id}/completion` | Complete the current `revision` with a confirmation or reference and optional `evidence_ids` |
 | `DELETE` | `/goals/{goal_id}` | Soft-delete a leaf and close its assignment. A parent with visible children returns HTTP 409 |
+
+Operator registration is idempotent for the same active owner/name and identical
+mission: repeated `POST /operators` returns HTTP 201, the same record and Location.
+A different mission for an active name returns 409. Unregistration stays a soft
+delete; reusing the name creates a new numeric identity and never revives old sessions.
 
 An identical observation retry returns HTTP 200 with the original evidence ID.
 Reusing a saved report’s key with different content returns 409. Submitting a new
@@ -107,8 +112,9 @@ with `retrieved_revision` pointing to revision 1. A revision call with a stale
 return the current revision without a commit. Direct owner and HTTP revisions
 have `committing_call: null`, as do revisions saved before definition auditing.
 
-`operator goal history GOAL_ID` and `operator run show RUN_ID` return the same
-records through `GoalAPI.get_goal_activity` and `GoalAPI.get_run`. Advisory and
+`operator call --operator NAME get_goal_activity --json '{"goal_id":1}'` and
+`operator call --operator NAME get_run --json '{"run_id":1}'` read these records
+through MCP and append their own audit history. Advisory and
 delegated `operator ask` sessions can use these queries through the read-only
 MCP tools `get_goal_activity` and `get_run`, including for other operators'
 runs in the same workspace. A standalone MCP server without a recorded run
@@ -126,8 +132,9 @@ saved references one level deep.
 
 Audit capture covers Harness MCP calls in recorded runs. It stores typed references and
 outcomes. Prompt text, raw tool arguments and results, and credentials are
-excluded. Direct CLI and HTTP reads fall outside capture. Owner reports entered
-through the CLI appear in the timeline with their original attribution.
+excluded. Direct model and HTTP reads fall outside capture. `call` uses recorded
+MCP, so its reads are captured. Owner reports entered through the model appear
+in the timeline with their original attribution.
 
 A read reference is saved before MCP hands the response to the transport.
 Receipt by the assistant can remain unknown if the connection drops. A revision
@@ -137,13 +144,14 @@ have `committing_call: null`. All MCP goal writes require a recorded run.
 
 The `harness_api` package follows MVC. `GoalAPI`, `SkillAPI`, `UserAPI`, and `OperatorAPI`
 own persistence and business rules. The FastAPI controllers call those models,
-and Pydantic views define the HTTP request and response bodies. Workspace CLI
-commands call the same Python models. Start FastAPI and run the CLI from the
+and Pydantic views define the HTTP request and response bodies. Registration calls its public model; CLI tool invocations use MCP, whose handlers
+call the public models. Start FastAPI and run the CLI from the
 same workspace to use the same SQLite database.
 
 Run `make test` for the offline suite and `make check` for lint and formatting.
 Run `make test-live` separately with Codex signed in. It populates temporary workspaces through
-the CLI, verifies MCP reads and delegated writes, and checks the replies. The
+registration and MCP CLI for operator actions, uses public models for owner-only
+fixture setup, verifies MCP reads and writes, and checks the replies. The
 shared history test follows a revision to its committing call and a separate
 operator's history read over HTTP.
 Test teardown removes the workspace and its database even if an assertion fails.

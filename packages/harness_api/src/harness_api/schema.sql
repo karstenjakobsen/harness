@@ -18,7 +18,7 @@ CREATE TABLE operators (
     deleted_at TEXT
 ) STRICT;
 
-CREATE INDEX operators_by_registered_owner ON operators(owner_user_id)
+CREATE UNIQUE INDEX operators_by_registered_owner ON operators(owner_user_id, name)
     WHERE deleted_at IS NULL;
 
 CREATE TABLE goals (

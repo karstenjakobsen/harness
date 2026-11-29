@@ -7,7 +7,7 @@ import pytest
 from launch_support import owner_command
 from test_list_goals import workspace_client
 
-from harness_api import DATABASE_PATH, OPERATOR_WRITE_TOOLS, GoalAPI
+from harness_api import DATABASE_PATH, OPERATOR_WRITE_TOOLS, GoalAPI, OperatorAPI
 from harness_mcp.startup import operator_mcp_arguments
 
 
@@ -31,7 +31,7 @@ def assert_no_grants(workspace):
 @pytest.mark.anyio
 async def test_register_once_write_reconnect_revoke_without_grants(tmp_path):
     operator = owner_command(tmp_path, "register", "planner")
-    owner_goal = owner_command(tmp_path, "goal", "create", "--title", "Owner goal")
+    owner_goal = GoalAPI(tmp_path / DATABASE_PATH).create_goal("Owner goal")
     args = operator_mcp_arguments(workspace=tmp_path, operator_name="planner")[3:]
     api = GoalAPI(tmp_path / DATABASE_PATH)
     async with workspace_client(tmp_path, *args) as first:
@@ -89,7 +89,7 @@ async def test_register_once_write_reconnect_revoke_without_grants(tmp_path):
             "Cold reconnect: same operator, distinct run=2, saved tree retrieved; clean disconnect finished only run 2"
         )
         before = api.list_goals()
-        owner_command(tmp_path, "unregister", operator["id"])
+        OperatorAPI(tmp_path / DATABASE_PATH).unregister_operator(operator["id"])
         assert not set(OPERATOR_WRITE_TOOLS) & {
             t.name for t in (await first.list_tools()).tools
         }
@@ -156,7 +156,7 @@ async def test_advisory_discovery_and_direct_writes_remain_denied(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "selector", ["missing", "duplicate", "inactive", "mixed-grant", "mixed-run"]
+    "selector", ["missing", "inactive", "mixed-grant", "mixed-run"]
 )
 def test_named_stdio_rejects_invalid_identity_before_creating_run(tmp_path, selector):
     import subprocess
@@ -169,8 +169,6 @@ def test_named_stdio_rejects_invalid_identity_before_creating_run(tmp_path, sele
     name = "planner"
     if selector == "missing":
         name = "missing"
-    elif selector == "duplicate":
-        owner_command(tmp_path, "register", "planner")
     elif selector == "inactive":
         OperatorAPI(tmp_path / DATABASE_PATH).unregister_operator(operator["id"])
     elif selector == "mixed-grant":
@@ -203,16 +201,11 @@ def test_named_stdio_rejects_invalid_identity_before_creating_run(tmp_path, sele
 @pytest.mark.anyio
 async def test_named_completion_returns_operator_attribution_without_a_grant(tmp_path):
     operator = owner_command(tmp_path, "register", "reviewer")
-    goal = owner_command(tmp_path, "goal", "create", "--title", "Join library")
-    report = owner_command(
-        tmp_path,
-        "goal",
-        "observe",
+    goal = GoalAPI(tmp_path / DATABASE_PATH).create_goal("Join library")
+    report = GoalAPI(tmp_path / DATABASE_PATH).record_observation(
         goal["id"],
-        "--confirmation",
-        "My library membership is active",
-        "--retry-key",
-        "membership",
+        confirmation="My library membership is active",
+        retry_key="membership",
     )
     args = operator_mcp_arguments(workspace=tmp_path, operator_name="reviewer")[3:]
     api = GoalAPI(tmp_path / DATABASE_PATH)

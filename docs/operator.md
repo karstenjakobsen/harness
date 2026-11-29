@@ -1,61 +1,98 @@
 # Goals and operator sessions
 
-## Sign in to Codex
+## First use
 
-To connect Harness to your ChatGPT account, enable device code login in your
-ChatGPT security settings or workspace permissions. Then run
+Run `make setup` and activate `.venv`. The CLI contains `register`, `ask` and
+`call`; see the [catalog](../CATALOG.md#operator-cli) for options.
+`register NAME` saves a workspace operator; it does not start Codex sign-in.
+Conversations use the installed Codex CLI's existing sign-in. Sign in separately
+with `codex login --device-auth` and check it with `codex login status`.
 
-```sh
-uv run --package harness-operator operator register
-```
+All three commands accept `--workspace PATH`, defaulting to the caller's working
+directory, and use the built-in owner `admin`. Harness initializes an empty
+`.harness/goals.sqlite3` from [schema.sql](../packages/harness_api/src/harness_api/schema.sql)
+and reopens populated databases as they are. After an incompatible schema change,
+start in a fresh directory; previous databases remain in their original directory.
 
-Open the link shown in the terminal and enter the one-time code. Keep the
-terminal open until Codex confirms sign-in. `operator ask` uses that sign-in.
-Use `codex login status` to check it. [Codex authentication guide](https://developers.openai.com/codex/auth#login-on-headless-devices)
+## Register once and save goals
 
-## Workspace users and operators
-
-`UserAPI` and `OperatorAPI` manage accounts in the same SQLite database as
-`GoalAPI`. SQLite assigns integer IDs when it creates records. The protected system
-user `admin` has ID 1. Use the ID returned by `operator user create` with
-`--user`. Omitting the option registers the operator under `admin`.
-In this fresh-workspace example, Sam receives user ID 2 and Planner receives operator ID 1.
+Registration is approval to use existing operator MCP tools in this local workspace:
 
 ```sh
-operator user create sam --name "Sam Lee"
-operator register Planner --user 2
-operator list --user 2
-operator unregister 1
-operator user delete 2
+operator register planner
+operator ask --operator planner "Save a goal for a Python hello-world script and break it down if useful."
+operator call --operator planner --list
+operator call --operator planner list_goals
+operator call --operator planner get_goal_tree --json '{"goal_id":1}'
 ```
 
-Unregistering an operator timestamps its record and releases its open goal
-assignments. After a user's last operator is unregistered, the user can be
-soft-deleted. Ownership and assignment history survive both operations, and
-deleted usernames and IDs stay reserved. See the [CLI command catalog](../CATALOG.md).
+An identical registration under the same owner and name returns the same numeric
+ID, including after reopening the workspace. Names are case-sensitive after
+trimming surrounding whitespace. An active name with a different mission conflicts.
+A previously unregistered identity remains inactive; registering its name again
+creates a new ID.
 
-## Saved goals
+Named startup requires exactly one active registration under `admin`. Unknown,
+inactive and ambiguous names reject startup. `ask` creates one recorded run,
+attaches its MCP subprocess, and finishes the run with the conversation's outcome.
+Plain `ask` stays advisory. `call` starts no AI session: it uses the MCP client
+library to discover or invoke the shipped named stdio server. That server owns
+its recorded run and finishes it on clean disconnect. Each invocation is audited.
+Malformed arguments and MCP errors produce nonzero exits and stderr diagnostics.
+Tool discovery is authoritative; adding an MCP tool requires no CLI adapter change.
 
-`operator ask` starts the local `harness_mcp` server over stdio. The server
-uses `harness_api` to open `.harness/goals.sqlite3` in the working directory.
-Harness initializes an empty database from the current [schema.sql](../packages/harness_api/src/harness_api/schema.sql)
-and reuses it on later runs. For local development, start in a fresh directory
-after an incompatible schema change. Your previous database stays in its original directory.
+Named sessions can save goals and draft children, revise goals, complete goals
+using existing observations and a rationale, and launch a prepared attempt.
+These use standing registration authority and retain null grant IDs. Creation
+retry keys belong to the numeric registration across its runs: reuse the same
+key and inputs after uncertain delivery, and use a new key for another goal.
+Children start at revision 1 as drafts. Parent completion remains a separate decision.
 
-The schema gives each goal a stable ID, an owner, and a status. Goal revisions
-store titles and outcomes. Operator assignments have their own history, and
-SQLite allows one open assignment per goal.
+Local workspace access is the trust boundary: anyone able to start Harness there
+can select an operator by name. The owner can revoke it with
+`OperatorAPI(database).unregister_operator(operator_id)` or HTTP
+`DELETE /operators/{operator_id}`. Revocation releases open assignments and denies
+later writes from open sessions, including retries. Discovery hides those writes.
+A new registration with the same name never restores an old session's authority.
 
-`harness_mcp` exposes the read-only `list_goals` tool. It returns the workspace
-administrator's goal IDs, statuses, latest revision numbers and titles, and current
-operators. The optional `status` argument accepts `draft`, `active`, `paused`,
-`completed`, or `revoked`. Try `operator ask "List active goals."`
-The Python API raises `GoalValidationError` for unknown status filters and for
-non-text values in goal text fields. The corresponding HTTP requests return 422.
-For questions about a plan, the operator calls `get_goal_tree` with the goal ID
-to read each descendant’s current requirements, status, and completion evidence.
-For progress it calls `get_goal_progress` and explains the model’s assessment
-using the returned evidence IDs, dates and provenance.
+Use `--launch-config PATH` with named `ask` or `call` to supply trusted prepared
+inputs at startup. `launch_attempt` takes only `attempt_id`.
+[Worker handoff](worker-handoff.md#launch-through-a-recorded-operator-session)
+describes preparation and the separate worker endpoint.
+
+## Saved goals and evidence
+
+Goals have stable IDs, current status and numbered definition revisions. Use
+`get_goal_tree` for requirements, descendants and decisions, `get_goal_progress`
+for assessments, and `get_goal_activity` and `get_run` to inspect history.
+
+```sh
+operator call --operator planner create_goal \
+  --json '{"title":"Food log","target_distinct_dates":7,"retry_key":"food-log"}'
+operator call --operator planner get_goal_progress --json '{"goal_id":1}'
+operator ask "What progress have I made on my food log, and how do we know?"
+```
+
+Owner evidence submission remains a public model/HTTP operation; it is not an
+operator MCP tool. For example, a trusted owner can record a confirmation:
+
+```python
+from pathlib import Path
+from harness_api import DATABASE_PATH, GoalAPI
+
+api = GoalAPI(Path("/absolute/path/to/workspace") / DATABASE_PATH)
+api.record_observation(
+    1, confirmation="I logged lunch", reported_date="2026-11-23", retry_key="lunch"
+)
+```
+
+Dated owner confirmations count distinct dates, so two reports for one day
+contribute one date. Progress includes all considered evidence; contributing IDs
+appear under `days`. References retain owner-supplied provenance. HTTP submissions
+have unknown caller attribution and do not count as owner-confirmed dates.
+Completion requires a separate decision against the current revision, with exact
+citations and a rationale when an operator decides. A receipt can prompt a question
+without proving membership. See [terminology](../TERMINOLOGY.md#identity-and-attribution).
 
 ### Plan with versioned skills
 
@@ -84,39 +121,6 @@ checkout is unavailable. The public skill queries raise `SkillValidationError`
 for a malformed ID or revision (HTTP 422) and `SkillNotFoundError` for a valid
 key absent from the owner’s catalog history (HTTP 404). [Seed catalog](../skills)
 
-### Register once and save goals
-
-In a local single-owner workspace, registration is the owner's approval to use
-all existing operator MCP tools. Start in a fresh workspace after this schema
-change, register once, then select the operator by name:
-
-```sh
-operator register planner
-operator ask --operator planner "Save a goal for a Python hello-world script and break it down if useful."
-```
-
-Use `operator ask --workspace /absolute/path/to/workspace --operator planner`
-when working from another directory. The name must identify exactly one active
-operator owned by the workspace account (`admin`). Unknown, inactive and
-ambiguous names reject startup. Each invocation starts one recorded run bound
-to the numeric registration ID. The MCP subprocess attaches to it, and the CLI
-finishes it with its outcome. Plain `operator ask` remains advisory.
-
-The named session can call `create_goal`, `create_subgoal`, `revise_goal`,
-`complete_goal` and `launch_attempt`, alongside the recorded read tools. Children
-start as drafts. Completion still requires existing observations and a rationale;
-launch still requires an owner-prepared attempt and runtime configuration. See
-[worker preparation and launch](worker-handoff.md#launch-through-a-recorded-operator-session).
-Harness creates no grants for these sessions. Each saved change retains its
-operator, run and call; grant IDs are null when registration supplied authority.
-Creation retry keys belong to that registration across its runs. Reuse a key and
-identical inputs after uncertain delivery; use a new key for another intended goal.
-
-Local workspace access is the trust boundary: anyone able to start Harness
-against the workspace can select its operator by name. `operator unregister ID`
-withdraws write authority on already-open named sessions. Discovery then hides
-the writes and direct calls, including retries, are denied and audited. Registering
-the same name again creates a different ID and requires a fresh session.
 
 ### Connect Kiro over local stdio
 
@@ -151,127 +155,31 @@ start named sessions with `GoalAPI(database).start_run(operator_name="planner")`
 An existing run attaches with `--run-id`; its caller retains lifecycle ownership.
 Named startup cannot be mixed with a run ID or scoped grant flags.
 
-### Use a scoped planning grant
 
-Existing callers can still select a single scoped grant instead of a name:
+## Scoped programmatic callers
 
-```sh
-operator goal grant-planning OPERATOR_ID
-operator ask --definition-grant GRANT_ID "Save a goal and a plan."
+Scoped grants remain available through the public models and standalone MCP
+startup. They are outside the Click interface. For example:
+
+```python
+grant = api.grant_definition("plan_goals", operator_id)
+run = api.start_run(definition_grant_id=grant["id"])
 ```
 
-That session can create roots and draft children only under goals saved by the
-same planning grant. Later sessions selecting the same grant can continue its
-plan. Withdrawal denies old sessions; a replacement grant cannot extend the old
-plan. The run and saved writes retain their exact scoped grant IDs. Named and
-scoped startup are mutually exclusive. Inspect a saved plan with
-`operator goal show ROOT_ID --tree` or ask a fresh advisory session.
-
-### Delegate subgoal creation
-
-In a fresh workspace, use `operator goal grant-subgoals PARENT_ID OPERATOR_ID`
-and pass the returned grant ID to `operator ask --definition-grant GRANT_ID`.
-Ask the operator to break the named goal into subgoals and save them for review.
-Each saved child starts at revision 1 in draft status with success criteria.
-Inspect the plan with `operator goal show PARENT_ID --tree`. An interruption can
-leave a partial plan, so the next operator can inspect the children before continuing.
-
-A grant permits direct children under a draft, active, or paused parent. An
-identical authorized retry can retrieve a saved child after the parent completes
-or is revoked at the same revision. A change to the parent definition makes an
-older request stale. After reviewing the new revision, use a new key for new work.
-
-### Delegate completion of a subgoal
-
-Register an operator, record evidence on the subgoal and run
-`operator goal grant-completion GOAL_ID OPERATOR_ID`. Pass the returned grant
-`id` to the next review session.
-
-```sh
-operator ask --completion-grant GRANT_ID \
-  "Review this goal. If you judge the evidence sufficient, complete it. Otherwise tell me what's missing."
-```
-
-The operator chooses whether to complete the assigned subgoal. A saved
-completion records the operator’s ID, rationale and cited observations. Use
-`operator goal show GOAL_ID --history` to see the decision and the evidence
-with its original attribution. Withdraw authority with
-`operator goal withdraw-completion GRANT_ID`. A new grant requires a new session.
-[Command catalog](../CATALOG.md#workspace-goals)
-
-### Create a draft goal
-
-```sh
-uv run --package harness-operator operator goal create "Keep the sample config file at mode 0600."
-```
-
-Codex drafts the outcome, success criteria, and measurement plan from your
-request. `duration` describes a one-time result or a standing goal.
-`duration_days` records the time window when supplied. For example, “Track food
-for seven days” saves a window of 7 days. An unspecified window is stored as null.
-“Log food on seven distinct dates within 14 days starting December 1, 2026” sets
-`target_distinct_dates` to 7, `duration_days` to 14, and `window_start` to
-`2026-12-01`. The draft can show progress as soon as it is saved.
-
-The command saves a draft, prints its ID, and asks a focused question if it
-needs clarification. Unclear details can stay open. SQLite keeps your original
-request and any question alongside the first revision. View the draft with
-`operator ask "List draft goals."`
-
-### Manage workspace goals
-
-The commands below call the workspace’s Python goal API directly. They work
-with FastAPI stopped. Explicit creation saves an active goal and prints JSON
-with its ID and revision.
-Use the returned IDs in later commands. For example, if the parent ID is 1 and
-the new child ID is 2, the following commands revise and complete the child.
-
-```sh
-operator goal create --title "Lose 20 lb"
-operator goal create --parent 1 --title "Track food" --duration-days 7 \
-  --success-criteria "A food entry each day" --measurement-plan "Review the log"
-operator goal revise 2 --duration-days 14
-operator goal complete 2 --revision 2 --confirmation "I reviewed all fourteen entries."
-operator goal show 2 --history
-operator goal show 1 --tree
-operator goal list
-```
-
-Use `--reference REF` to record an owner-supplied app reference. Repeating the
-same completion returns the saved decision. Changing a completed definition
-reopens that goal and keeps the earlier evidence in its revision history.
-
-### Record progress while a goal is active
-
-In a fresh workspace, these commands create goal 1 and record two reports about Monday.
-
-```sh
-operator goal create --title "Food log" --target-distinct-dates 7
-operator goal observe 1 --reported-date 2026-11-23 --confirmation "I logged lunch" --retry-key lunch
-operator goal observe 1 --reported-date 2026-11-23 --confirmation "I logged dinner" --retry-key dinner
-operator goal progress 1
-operator goal revise 1 --target-distinct-dates 14
-operator ask "What progress have I made on my food log, and how do we know?"
-```
-
-Both confirmations support one distinct date. Progress changes from 1/7 to 1/14,
-and the goal stays active. `operator goal progress 1 --revision 1` evaluates the
-seven-date rule with all evidence available now. Use `operator goal show 1 --history`
-to see when the confirmations arrived and when the target changed. [Command catalog](../CATALOG.md#workspace-goals)
-
+An attached stdio server takes `--run-id` and the matching scoped selector.
+A planning grant authorizes roots and draft descendants only under goals that
+same grant saved. Other definition and completion grants retain their exact action
+and target. The model rechecks the grant, target and revision on every write,
+including retries. Withdrawal denies old sessions; a replacement grant needs a
+fresh session. Owner operations remain callable through public Python and HTTP
+where supported; removing Click commands does not grant them to an operator.
 
 ## Identity and attribution
 
-| Current entry point | What the application establishes |
-| --- | --- |
-| Skill catalog and revision reads | The manifest ID identifies a skill across folder moves. `SkillAPI` scopes the catalog, revision lookup and reverse lookup of reading calls to the workspace account identified by `ADMIN_USER_ID`. The manifest author is the source’s declared author. |
-| Goal and run reads | `GoalAPI` scopes goals, goal activity and operator runs to the workspace account identified by `ADMIN_USER_ID`. |
-| Goal CLI and HTTP writes | Local owner writes use the workspace account as `submitted_by` for reports and `recorded_by` for completion. HTTP writes have no established caller and return null for those identities. In message-based creation, Codex drafts the definition and the CLI saves it through `GoalAPI` in the same account. |
-| Account CLI and HTTP endpoints | A numeric user or operator ID selects an existing record. Named registration assigns the owner from `--user` or HTTP `owner_user_id`, defaulting to `admin`. These operations record no separate initiating identity. |
-| Bare `operator register` | Starts Codex sign-in. Named registration creates a workspace operator record. |
-| `operator ask --operator NAME` and named local stdio | Trusted local startup binds a fresh recorded run to the active owner-scoped numeric registration. All existing operator MCP tools use that standing authority, rechecked on every write; grant IDs stay null. |
-| Advisory `operator ask` and MCP | The assistant reads saved goals through the admin-scoped MCP goal tools. History tools require a recorded run and can read across operators in the same workspace. |
-| `operator ask --completion-grant GRANT_ID` | The assistant can also complete the specific subgoal covered by the active grant. Harness derives the registered operator from the grant. |
-| `operator ask --definition-grant GRANT_ID` | The assistant can create top-level goals, create draft children under one parent, plan a tree under goals its planning grant saved, or revise one goal. The run’s bound grant determines the registered operator, permitted action and scope. |
-| `operator work` owner commands | The local workspace owner selects the goal revision, registered operator, brief, skill revisions and optional source checkout. The trusted owner prepares an attempt, binds its scratch directory and issues or revokes its credential separately. `operator work --workspace PATH` selects the workspace for these operations and for serving worker MCP. |
-| Worker MCP | A Bearer credential establishes one attempt and its exact grant. Tools accept no caller-selected attempt, operator or goal ID. Saved artifacts retain the attempt, work item, goal revision, registered operator and grant; every worker operation, including a retry, rechecks that authority. |
+Named `ask`, `call` and local stdio bind the stable numeric registration at trusted
+startup. Public models enforce authority, attribution and state transitions.
+Original observations retain their submitter and observer independently from a
+later operator's completion decision. Recorded reads retain exact returned
+references; tool receipt can remain unknown after a lost connection. Direct owner
+model and HTTP operations have their own attribution rules and no invented MCP
+call. [HTTP and activity contract](http-api.md#operator-activity)

@@ -209,3 +209,28 @@ def serve_worker_mcp(
     uvicorn.run(
         create_worker_app(api, allowed_hosts=allowed_hosts), host=host, port=port
     )
+
+
+def main() -> None:
+    """Run the separate credential-bound worker endpoint."""
+    from argparse import ArgumentParser
+    from pathlib import Path
+
+    from harness_api import DATABASE_PATH
+
+    parser = ArgumentParser(description="Serve credential-bound worker MCP over HTTP.")
+    parser.add_argument("--workspace", type=Path, default=Path.cwd())
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8001)
+    parser.add_argument("--allowed-host", action="append", dest="allowed_hosts")
+    args = parser.parse_args()
+    serve_worker_mcp(
+        WorkAPI(args.workspace / DATABASE_PATH),
+        host=args.host,
+        port=args.port,
+        allowed_hosts=args.allowed_hosts,
+    )
+
+
+if __name__ == "__main__":
+    main()

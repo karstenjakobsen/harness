@@ -4,7 +4,6 @@ import asyncio
 import json
 from dataclasses import asdict, replace
 
-from click.testing import CliRunner
 from launch_support import (
     capture_ask_startup,
     invoke_stdio,
@@ -15,7 +14,6 @@ from launch_support import (
 
 from harness_api import DATABASE_PATH, GoalAPI, PreparedLaunch, WorkAPI
 from harness_mcp.startup import operator_mcp_arguments
-from harness_operator import cli
 
 pytest_plugins = ("test_nomad",)
 
@@ -64,20 +62,13 @@ def test_shipped_stdio_launch_and_live_authority(
             assert "launch_attempt" in {
                 tool.name for tool in (await session.list_tools()).tools
             }
-            owner_command(owner, "work", "withdraw-launch", grant["id"])
+            work.withdraw_launch_grant(grant["id"])
             assert "launch_attempt" not in {
                 tool.name for tool in (await session.list_tools()).tools
             }
             denied = await session.call_tool("launch_attempt", {"attempt_id": attempt})
             assert denied.isError
-            new_grant = owner_command(
-                owner,
-                "work",
-                "grant-launch",
-                attempt,
-                "--operator-id",
-                item["operator_id"],
-            )
+            new_grant = work.grant_launch(attempt, item["operator_id"])
             assert "launch_attempt" not in {
                 tool.name for tool in (await session.list_tools()).tools
             }
@@ -146,15 +137,6 @@ def test_recorded_advisory_and_standalone_denial_have_zero_scheduler_requests(
     )
 
 
-def test_ask_requires_one_grant_and_explicit_configuration(tmp_path):
-    for args in (
-        ["--launch-grant", "1"],
-        ["--launch-grant", "1", "--completion-grant", "2"],
-    ):
-        result = CliRunner().invoke(cli, ["ask", *args, "Launch"])
-        assert result.exit_code == 2
-
-
 def test_shipped_stdio_returns_conflict_and_records_failed_admission(
     monkeypatch, tmp_path, cluster, worker_inputs
 ):
@@ -220,3 +202,59 @@ def test_shipped_stdio_returns_conflict_and_records_failed_admission(
     ]
     assert len(posts) == 2 and not state["deletes"]
     assert goals.get_goal(goal["id"])["status"] == goal["status"]
+
+
+def test_call_launch_uses_named_stdio_and_trusted_startup_configuration(
+    tmp_path, cluster, worker_inputs
+):
+    backend, _, posts, _, _ = cluster
+    selection, runtime = worker_inputs
+    owner, scratch, private = (
+        tmp_path / "owner",
+        tmp_path / "scratch",
+        tmp_path / "runtime",
+    )
+    scratch.mkdir()
+    private.mkdir()
+    for name in ("credential", "provider-key"):
+        (private / name).write_text("fixture-private-input")
+    attempt = "call-launch"
+    work, _, item, _ = prepare_owner(owner, attempt, scratch)
+    work.bind_attempt_execution(attempt, backend.address, runtime.job_id)
+    preparation = PreparedLaunch(
+        backend.address,
+        asdict(replace(selection, attempt_id=attempt)),
+        asdict(runtime),
+        str(scratch),
+        str(private),
+    )
+    config = tmp_path / "launch.json"
+    config.write_text(json.dumps({attempt: asdict(preparation)}))
+    arguments = (
+        "call",
+        "--workspace",
+        str(owner),
+        "--operator",
+        "Builder",
+        "--launch-config",
+        str(config),
+        "launch_attempt",
+        "--json",
+        json.dumps({"attempt_id": attempt}),
+    )
+    launched = owner_command(tmp_path, *arguments)
+    replayed = owner_command(tmp_path, *arguments)
+    assert launched["launch"]["outcome"] == "confirmed"
+    assert replayed["launch"] == launched["launch"] and replayed["recovered"]
+    assert len(posts) == 1
+    goals = GoalAPI(owner / DATABASE_PATH)
+    for run_id in (1, 2):
+        run = goals.get_run(run_id)
+        assert (
+            run["operator_id"] == item["operator_id"] and run["launch_grant_id"] is None
+        )
+        assert (
+            run["outcome"] == "succeeded" and run["calls"][0]["outcome"] == "returned"
+        )
+    assert launched["launch"]["grant_id"] is None
+    assert not (tmp_path / DATABASE_PATH).exists()

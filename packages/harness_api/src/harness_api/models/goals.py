@@ -813,9 +813,11 @@ class GoalAPI(WorkspaceDatabase):
         action = self.get_run_write_action(run_id)
         if action == "registered":
             return OPERATOR_WRITE_TOOLS
-        if action in DEFINITION_ACTION_TOOLS:
-            return DEFINITION_ACTION_TOOLS[action]
-        return (action,) if action is not None else ()
+        if action is None:
+            return ()
+        if action in ("complete_goal", "delegate_work", "launch_attempt"):
+            return (action,)
+        return DEFINITION_ACTION_TOOLS[action]
 
     def get_run(self, run_id: int, *, call: CallReference | None = None) -> OperatorRun:
         _validate_positive_integer(run_id, "Run ID")

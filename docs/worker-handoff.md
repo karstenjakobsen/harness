@@ -20,6 +20,14 @@ supplies the actual numeric task UID:GID. Use a digest-pinned image for submissi
 Image builds start no AI sessions. See [local Nomad](local-nomad.md) for cluster
 prerequisites and the destructive effect of cluster teardown.
 
+## Current CLI boundary
+
+The operator CLI exposes `register`, `ask` and `call`. A prepared attempt can be
+launched through operator MCP, including `call`; preparing a new attempt from a
+goal remains a trusted public Python operation. Owner grants, scratch, credentials
+and artifact export use `WorkAPI`. Worker MCP keeps a separate HTTP endpoint and
+its exact attempt credential; operator registration never substitutes for it.
+
 ## Prepare an attempt
 
 Use a fresh workspace for this example. Models take its database path; related
@@ -97,7 +105,7 @@ Bind scratch at `/workspace` writable and runtime at `/runtime` read-only. Stage
 an attempt credential in `runtime/credential` with
 `work.issue_attempt_credential(attempt_id, runtime_directory / "credential")`;
 keep that directory outside scratch and serve this workspace with
-`operator work --workspace PATH serve-mcp --host ADDRESS --allowed-host HOST`.
+`python -P -m harness_mcp.worker --workspace PATH --host ADDRESS --allowed-host HOST`.
 Provider credentials are separate: stage Codex's `auth.json` or an API key in
 `provider-key`. These resources and authorization remain the caller's responsibility.
 
@@ -197,11 +205,11 @@ The first successful submission is authoritative. An authorized same-path retry
 returns the original artifact without rereading scratch, even after cleanup;
 a different path conflicts. Revocation or replacement invalidates the old
 credential on every request. The owner can still retrieve saved bytes with
-`operator work --workspace PATH artifact GOAL_ID --output NEW_PATH` after scratch
+`work.read_artifact_bytes(artifact_id)` after scratch
 cleanup and revocation. Exit status, artifact submission and goal completion are
 separate facts.
 
-For the full manual CLI/MCP handoff, including private credential files, real HTTP,
+For the public model/MCP handoff, including private credential files, real HTTP,
 revocation and artifact recovery, run the [existing executable test](../packages/harness_operator/tests/test_work_handoff.py):
 
 ```sh
@@ -261,14 +269,17 @@ operator ask --workspace /absolute/path/to/new-workspace --operator Builder \
   --launch-config /absolute/path/to/new-workspace/launch.json "Launch the prepared report attempt when ready."
 ```
 
-Scoped callers can retain the explicit grant workflow:
+Invoke the same launch without an AI session:
 
 ```sh
-operator work --workspace /absolute/path/to/new-workspace grant-launch report-1 --operator-id 1
-operator ask --workspace /absolute/path/to/new-workspace --launch-grant GRANT_ID \
-  --launch-config /absolute/path/to/new-workspace/launch.json "Launch the prepared report attempt when ready."
-operator work --workspace /absolute/path/to/new-workspace withdraw-launch GRANT_ID
+operator call --workspace /absolute/path/to/new-workspace --operator Builder \
+  --launch-config /absolute/path/to/new-workspace/launch.json \
+  launch_attempt --json '{"attempt_id":"report-1"}'
 ```
+
+Scoped programmatic callers can still use `work.grant_launch(attempt_id,
+operator_id)` and `work.withdraw_launch_grant(grant_id)` with a run bound to that
+exact grant and the shared stdio startup arguments.
 
 `operator ask` and programmatic clients share
 `harness_mcp.startup.operator_mcp_arguments(workspace=..., run_id=...,

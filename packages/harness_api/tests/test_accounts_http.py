@@ -31,6 +31,15 @@ def test_account_endpoints_share_ownership_and_deletion_rules(tmp_path):
 
         default = client.post("/operators", json={"name": "Coach"})
         assert default.status_code == 201 and default.json()["owner_user_id"] == 1
+        repeated = client.post("/operators", json={"name": "Coach"})
+        assert repeated.status_code == 201 and repeated.json() == default.json()
+        assert repeated.headers["Location"] == default.headers["Location"]
+        assert (
+            client.post(
+                "/operators", json={"name": "Coach", "mission": "Different"}
+            ).status_code
+            == 409
+        )
         registration = client.post(
             "/operators", json={"name": "Planner", "owner_user_id": owner_id}
         )

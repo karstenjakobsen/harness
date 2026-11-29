@@ -23,7 +23,7 @@ worker-image:
 	docker build --provenance=false --tag $(WORKER_IMAGE) --file workers/Dockerfile .
 
 test-live:
-	$(UV) run --locked --all-packages pytest -s -m live
+	$(UV) run --locked --all-packages pytest -s -m "live and not nomad"
 
 test-live-extended: test-live
 

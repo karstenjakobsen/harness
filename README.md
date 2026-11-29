@@ -15,42 +15,42 @@ make setup
 
 This installs the locked workspace and development dependencies into `.venv`
 using Python 3.14. The `operator` and `harness-operator` executables are equivalent.
-Explicit owner operations and the offline tests need no Codex sign-in. Assistant
-sessions additionally require a compatible Codex CLI and existing sign-in; see
-[goals and operator sessions](docs/operator.md).
+Registration and direct MCP calls need no Codex sign-in. Assistant conversations
+require a compatible installed Codex CLI and existing sign-in. Use
+`codex login --device-auth` to sign in.
 
 ## Create and inspect a goal
 
-This example uses a new workspace and starts no AI session:
+This example starts no AI session:
 
 ```sh
 operator_cli="$PWD/.venv/bin/operator"
 workspace=$(mktemp -d)
-cd "$workspace"
-"$operator_cli" goal create --title "Draft the library guide" \
-  --duration one_time --assessment-type judgment \
-  --success-criteria "The owner has reviewed the guide."
-"$operator_cli" goal list
-"$operator_cli" goal show 1
+"$operator_cli" register planner --workspace "$workspace"
+"$operator_cli" call --operator planner --workspace "$workspace" --list
+"$operator_cli" call --operator planner --workspace "$workspace" create_goal \
+  --json '{"title":"Draft the library guide","retry_key":"library-guide"}'
+"$operator_cli" call --operator planner --workspace "$workspace" get_goal_tree \
+  --json '{"goal_id":1}'
 ```
 
-The first goal in this empty workspace has ID 1 and revision 1. Later commands
-should use the IDs returned by creation. The workspace database is
-`.harness/goals.sqlite3` beneath the working directory. Observations and
-completion are separate owner operations; [the catalog](CATALOG.md) lists them.
-To let a signed-in assistant save goals in this local workspace, register once
-and select the operator by name:
+The first goal in this empty workspace has ID 1 and revision 1, with status
+`draft`. Use returned IDs in later commands. All three commands accept the same
+`--workspace PATH`; the default is the working directory. The database is
+`.harness/goals.sqlite3` beneath that workspace.
+
+To let a signed-in assistant choose the same MCP tools conversationally:
 
 ```sh
-"$operator_cli" register planner
-"$operator_cli" ask --operator planner "Save a goal and break it down if useful."
+"$operator_cli" ask --workspace "$workspace" --operator planner \
+  "Review my goal and break it down if useful."
 ```
 
-Registration approves all existing operator MCP tools for named local sessions.
-[Named sessions and Kiro setup](docs/operator.md#register-once-and-save-goals)
-explain the local trust boundary, revocation and recorded calls. Plain
-`operator ask` stays advisory. Use a fresh workspace after an incompatible
-schema change. Return to the repository root before running the checks below.
+`operator --help` lists exactly `register`, `ask` and `call`. Registration
+approves existing operator MCP tools for named local sessions; plain `ask`
+remains advisory. [Session and Kiro setup](docs/operator.md#register-once-and-save-goals)
+explains authority, revocation and recorded calls. Use a fresh workspace after an
+incompatible schema change. Historical evidence runs at its recorded revision.
 
 ## Supported interfaces
 

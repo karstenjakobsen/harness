@@ -16,22 +16,10 @@ BRIEF = "Write cities.txt containing København, Aarhus, Odense, Aalborg, Esbjer
 def prepare_review_owner(owner, attempt_id, scratch):
     owner.mkdir(exist_ok=True)
     operator = owner_command(owner, "register", "Builder")
-    goal = owner_command(owner, "goal", "create", "--title", "Deliver a city list")
-    item = owner_command(
-        owner,
-        "work",
-        "create",
-        "--goal-id",
-        goal["id"],
-        "--revision",
-        1,
-        "--operator-id",
-        operator["id"],
-        "--brief",
-        BRIEF,
-    )
-    owner_command(owner, "work", "prepare", item["id"], "--attempt-id", attempt_id)
+    goal = GoalAPI(owner / DATABASE_PATH).create_goal("Deliver a city list")
     work = WorkAPI(owner / DATABASE_PATH)
+    item = work.create_work_item(goal["id"], 1, operator["id"], BRIEF)
+    work.create_attempt(attempt_id, item["id"])
     work.set_scratch(attempt_id, scratch)
     return work, goal, item
 

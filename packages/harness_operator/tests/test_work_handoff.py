@@ -1,4 +1,4 @@
-"""Exercise the owner CLI and real worker MCP from a cold workspace."""
+"""Exercise public owner setup and the standalone worker HTTP endpoint."""
 
 import asyncio
 import json
@@ -7,14 +7,15 @@ import shutil
 import signal
 import socket
 import subprocess
-import sysconfig
+import sys
 import time
-from pathlib import Path
 
 import httpx
 import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+
+from harness_api import DATABASE_PATH, GoalAPI, OperatorAPI, WorkAPI, read_skill_catalog
 
 
 @pytest.fixture
@@ -32,126 +33,34 @@ def owner(tmp_path):
         "DOCKER_HOST": "unix:///unavailable/docker.sock",
         "HARNESS_NOMAD_ADDR": "http://127.0.0.1:1",
     }
-    executable = Path(sysconfig.get_path("scripts")) / "operator"
-
-    def invoke(*args, success=True):
-        result = subprocess.run(
-            [str(executable), *map(str, args)],
-            cwd=workspace,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        assert (result.returncode == 0) == success, result.stderr
-        return json.loads(result.stdout) if success else result
-
-    operator = invoke("register", "Builder")
-    goal = invoke("goal", "create", "--title", "Prepare a real file")
-    item = invoke(
-        "work",
-        "create",
-        "--goal-id",
+    goals = GoalAPI(workspace / DATABASE_PATH)
+    goals.skills.import_catalog(read_skill_catalog())
+    operator = OperatorAPI(workspace / DATABASE_PATH).register_operator("Builder")
+    goal = goals.create_goal("Prepare a real file")
+    work = WorkAPI(workspace / DATABASE_PATH)
+    item = work.create_work_item(
         goal["id"],
-        "--revision",
         goal["revision"],
-        "--operator-id",
         operator["id"],
-        "--brief",
         "Write a real result.txt.",
-        "--skill",
-        "worker-handoff@1",
+        skills=[{"id": "worker-handoff", "revision": 1}],
     )
-    return workspace, environment, executable, invoke, goal, item
+    return workspace, environment, work, goals, goal, item
 
 
-def test_prepare_and_show_work_offline_in_separate_processes(owner):
-    workspace, _, executable, invoke, goal, item = owner
-    attempt = invoke("work", "prepare", item["id"], "--attempt-id", "manual-1")
-    assert attempt["id"] == "manual-1"
-    assert attempt["work_item_id"] == item["id"]
-    assert invoke("work", "prepare", item["id"], "--attempt-id", "manual-1") == attempt
-    record = invoke("work", "show", "manual-1")
-    assert record["attempt"] == attempt
-    assert record["work_item"] == item
-    assert record["calls"] == [] and record["artifact"] is None
-    for field in (
-        "scratch_path",
-        "grant_id",
-        "container_id",
-        "launched_at",
-        "exit_code",
-    ):
-        assert attempt[field] is None
-    assert invoke("goal", "show", goal["id"])["revision"] == goal["revision"]
-    conflict_item = invoke(
-        "work",
-        "create",
-        "--goal-id",
-        goal["id"],
-        "--revision",
-        goal["revision"],
-        "--operator-id",
-        item["operator_id"],
-        "--brief",
-        "Another assignment.",
-    )
-    conflict = invoke(
-        "work",
-        "prepare",
-        conflict_item["id"],
-        "--attempt-id",
-        "manual-1",
-        success=False,
-    )
-    assert "different work item" in conflict.stderr
-    assert invoke("work", "show", "manual-1")["attempt"] == attempt
-    retired = invoke(
-        "work", "start", item["id"], "--attempt-id", "manual-1", success=False
-    )
-    assert "No such command" in retired.stderr
-    help_result = subprocess.run(
-        [str(executable), "work", "--help"],
-        cwd=workspace,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "prepare" in help_result.stdout
-    assert "start" not in help_result.stdout
-
-
-def test_manual_cli_handoff_over_real_http_survives_cleanup_and_revocation(
-    owner, tmp_path
-):
-    workspace, environment, executable, invoke, goal, item = owner
+def test_model_handoff_over_real_http_survives_cleanup_and_revocation(owner, tmp_path):
+    workspace, environment, work, goals, goal, item = owner
     attempt_id = "manual-mcp"
-    invoke("work", "prepare", item["id"], "--attempt-id", attempt_id)
+    work.create_attempt(attempt_id, item["id"])
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     credential_file = tmp_path / "credential"
 
-    # Invoke from outside the owner workspace to exercise explicit destination.
-    def selected(*args):
-        result = subprocess.run(
-            [str(executable), "work", "--workspace", str(workspace), *map(str, args)],
-            cwd=tmp_path,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        assert result.returncode == 0, result.stderr
-        return result
-
-    selected("bind-scratch", attempt_id, scratch)
-    grant = selected("issue-credential", attempt_id, "--output", credential_file)
+    work.set_scratch(attempt_id, scratch)
+    grant = work.issue_attempt_credential(attempt_id, credential_file)
     credential = credential_file.read_text()
-    assert credential not in grant.stdout + grant.stderr
     assert credential_file.stat().st_mode & 0o777 == 0o600
-    assert json.loads(grant.stdout)["attempt_id"] == attempt_id
+    assert grant["attempt_id"] == attempt_id
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -160,11 +69,12 @@ def test_manual_cli_handoff_over_real_http_survives_cleanup_and_revocation(
     with log.open("w") as stream:
         server = subprocess.Popen(
             [
-                str(executable),
-                "work",
+                sys.executable,
+                "-P",
+                "-m",
+                "harness_mcp.worker",
                 "--workspace",
                 str(workspace),
-                "serve-mcp",
                 "--port",
                 str(port),
             ],
@@ -235,19 +145,11 @@ def test_manual_cli_handoff_over_real_http_survives_cleanup_and_revocation(
                     )
                     assert retry.structuredContent == artifact
                     output = tmp_path / "recovered.txt"
-                    assert (
-                        invoke("work", "artifact", goal["id"], "--output", output)
-                        == artifact
-                    )
+                    output.write_bytes(work.read_artifact_bytes(artifact["id"]))
                     assert output.read_bytes() == content
-                    selected("revoke-credential", attempt_id)
+                    work.revoke_attempt_grant(attempt_id)
                     # A fresh grant never restores authority to the old credential.
-                    selected(
-                        "issue-credential",
-                        attempt_id,
-                        "--output",
-                        tmp_path / "replacement",
-                    )
+                    work.issue_attempt_credential(attempt_id, tmp_path / "replacement")
                     denied = await http.post(
                         endpoint,
                         headers={"Accept": "application/json, text/event-stream"},
@@ -259,14 +161,14 @@ def test_manual_cli_handoff_over_real_http_survives_cleanup_and_revocation(
                         },
                     )
                     assert denied.status_code == 401
-                    selected("revoke-credential", attempt_id)
+                    work.revoke_attempt_grant(attempt_id)
                 return artifact
 
             artifact = asyncio.run(handoff())
-            record = invoke("work", "show", attempt_id)
+            record = work.get_attempt_details(attempt_id)
             assert record["artifact"] == artifact
             assert artifact["operator_id"] == item["operator_id"]
-            assert artifact["grant_id"] == json.loads(grant.stdout)["id"]
+            assert artifact["grant_id"] == grant["id"]
             assert artifact["goal_revision"] == goal["revision"]
             assert all(
                 record["attempt"][field] is None
@@ -283,13 +185,13 @@ def test_manual_cli_handoff_over_real_http_survives_cleanup_and_revocation(
             ]
             assert record["calls"][-1]["outcome"] == "denied"
             assert credential not in json.dumps(record)
-            after = invoke("goal", "show", goal["id"])
+            after = goals.get_goal(goal["id"])
             assert (
                 after["status"] == goal["status"]
                 and after["revision"] == goal["revision"]
             )
             recovered = tmp_path / "after-revoke.txt"
-            invoke("work", "artifact", goal["id"], "--output", recovered)
+            recovered.write_bytes(work.read_artifact_bytes(artifact["id"]))
             assert recovered.read_bytes() == content
         finally:
             server.terminate()

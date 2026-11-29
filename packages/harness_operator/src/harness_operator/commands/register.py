@@ -1,32 +1,22 @@
+from pathlib import Path
+
 import click
 
-from harness_api import OperatorAPI
+from harness_api import DATABASE_PATH, OperatorAPI
 
-from ..codex import register_codex
-from ..terminal import POSITIVE_INTEGER, print_record
+from ..terminal import print_record
 
 
 @click.command()
-@click.argument("name", required=False)
-@click.option(
-    "--user",
-    "owner_user_id",
-    type=POSITIVE_INTEGER,
-    help="Workspace owner ID. Defaults to admin.",
-)
+@click.argument("name")
 @click.option("--mission", help="What the operator is responsible for.")
-def register(name: str | None, owner_user_id: int | None, mission: str | None) -> None:
-    """Register a named workspace operator. With no arguments, sign in to Codex."""
-    if name is None:
-        if owner_user_id is not None or mission is not None:
-            raise click.UsageError(
-                "Supply the operator NAME with registration options."
-            )
-        click.get_current_context().exit(register_codex())
+@click.option(
+    "--workspace",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=Path.cwd,
+)
+def register(name: str, mission: str | None, workspace: Path) -> None:
+    """Register NAME under the built-in workspace owner, admin."""
     print_record(
-        OperatorAPI().register_operator(
-            name,
-            owner_user_id,
-            mission=mission,
-        )
+        OperatorAPI(workspace / DATABASE_PATH).register_operator(name, mission=mission)
     )
