@@ -4,6 +4,156 @@ The first Phase 4 slice can be small: **launch one already-prepared attempt thro
 
 From there, add delegation and review. **The operator decides** what work to request, whether the artifact meets the goal, and whether another attempt is worthwhile. **Harness enforces authority and preserves the evidence.** Nomad stays behind the Python interface, so the operator never needs to construct a job spec.
 
+## First launch contract
+
+This is the contract for the first actual Phase 4 slice. The pre-slice defines
+the handoff and verifies inspection; it adds no launch operation, grant or MCP
+tool. The existing consumer path still ends at trusted Python submission.
+The [pre-slice checklist](PHASE4_TODO.md) records this handoff.
+
+### Prepared versus ready to launch
+
+**Prepared** means `WorkAPI.create_attempt()` has saved a durable attempt ID under
+an immutable work item. **Execution-bound** means `bind_attempt_execution()` has
+also saved its Nomad address and job ID. Neither operation constructs a complete
+worker/runtime specification, provisions resources or authorizes launch.
+
+**Ready to launch** additionally requires a trusted, preconfigured runtime to
+resolve that attempt to validated `NomadWorkerAttempt` and
+`NomadWorkerRuntimeBinding` inputs, with their resources prepared. The launch
+operation must check that the selection's attempt ID and runtime's job ID agree
+with the saved attempt and binding. Readiness is checked for each call; it is not
+a permanent permission flag. Launch authority is checked separately below.
+
+The operator-facing argument remains **only `attempt_id`**. Input sources are:
+
+| Input consumed by submission | Source and current availability |
+| --- | --- |
+| `NomadBackend` address | The existing saved execution binding's `nomad_address`; never an MCP argument or fallback destination. |
+| `NomadWorkerAttempt.attempt_id` | The existing prepared attempt's public `id`, resolved in the selected workspace. |
+| `worker`, `model`, `effort` | Trusted runtime configuration. Explicit worker selection requires both model and effort; absent selection uses the supported Codex saved-login defaults. These selections are not saved by `create_attempt()` or resolved by an existing model operation. |
+| `NomadWorkerRuntimeBinding.job_id` | The existing execution binding's exact `job_id`; a configured runtime must match it. |
+| `image` | A digest-pinned worker image supplied by the trusted runtime. The post-launch `record_launch()` image field is not a source of launch intent. |
+| `user` | Numeric task UID:GID supplied by the trusted host preparer, with access to the prepared workspace/runtime paths. |
+| `workspace_volume`, `runtime_volume` | Distinct, already-registered host-volume references supplied by the trusted preparer. Harness already records `scratch_path` via `set_scratch()` and optional repository/base-SHA input in the work item; it does not turn those records into registered mounts. The separate private runtime directory is also prepared externally. |
+| `mcp_url` | A worker-reachable endpoint supplied by the trusted runtime, serving the selected Harness workspace. No model operation currently resolves that endpoint for an attempt. |
+| `auth`, optional `provider_variable` | Trusted provider-delivery configuration supported by the existing renderer. The preparer stages private runtime files or the referenced Nomad Variable beforehand. Provider authentication and the worker MCP credential are separate authorities. |
+| Credential contents and workspace bytes | Trusted preparation, outside tool arguments, launch records and job metadata. Existing APIs can bind scratch and issue the attempt credential; they do not supply provider credentials, clone the checkout or provision volumes at launch. |
+
+**Missing today:** a production resolver from an attempt ID to the complete
+trusted worker/runtime inputs. The first slice should supply a small explicit
+configuration mapping or resolver through trusted application/session setup.
+The public launch operation uses it; the MCP handler must not assemble jobs,
+select images/mounts, discover credentials or import test fixtures. The resolver
+does not create missing resources. Known incomplete preparation fails locally;
+a resource that disappears afterward may still be rejected by Nomad.
+
+### Authority and the consumer path
+
+The intended path is:
+
+**recorded operator MCP call → public Harness launch operation → existing
+`NomadBackend.start_worker()`**.
+
+The future public operation can be `WorkAPI.launch_attempt(attempt_id, *, call)`.
+The MCP server supplies the trusted recorded run/call reference. The model
+derives the registered operator and exact grant from that recorded context,
+validates its action and target, and resolves the prepared inputs. Submission
+uses `NomadBackend(saved_address).start_worker(selection, runtime_binding)`;
+the backend retains responsibility for rendering, fingerprints and create-only
+scheduler submission. Use the same explicit workspace for call history and work.
+
+**A distinct attempt-scoped launch grant is needed.** The current work-delegation
+grant permits saving work items; an assignment records responsibility; the worker
+credential permits worker MCP operations. None authorizes scheduler launch, and
+the saved Nomad binding grants no authority. The actual slice must add an
+owner-issued launch grant and bind its exact identity to the recorded session,
+preserving the existing one-grant-per-run rule.
+
+Inside its write transaction, the public operation must check the recorded call,
+launch action, target attempt, owner/workspace, current work-item goal revision,
+registered operator and exact active grant, including on replay. Withdrawal or
+unregistration denies a later call; a replacement grant requires a fresh session.
+Record the admitted call-to-attempt/execution link before scheduler mutation,
+then release SQLite before network I/O. SQLite and Nomad do not form an atomic
+transaction: an admitted submission may have reached Nomad even if later audit
+finalization or reply delivery fails. Preserve the call link and uncertainty.
+
+Both future launch and execution-inspection tools require a recorded run. Test
+their discovery and direct invocation; hiding a tool is not an authority check.
+Advisory/unrecorded sessions cannot launch. The compatibility decision about the
+three existing standalone goal reads remains separate.
+
+### Failure, replay and first-slice acceptance
+
+Missing attempts/bindings, absent or invalid runtime inputs, mismatched prepared
+identities and denied authority must produce actionable errors **before any
+scheduler call**, including inspection/readiness reads. Explain which preparation
+step is missing without exposing secrets. The handler must not repair preparation,
+silently rebind an attempt or provision a replacement runtime.
+
+A lost launch reply retains the original attempt, cluster, job ID and prepared
+selection/runtime inputs. A repeated MCP invocation is a new recorded call and
+must recheck its exact authority. An authorized identical replay uses the
+existing retained-job recovery path; changed inputs conflict. It never silently
+creates a fresh attempt, chooses another cluster or restarts a retained job.
+Recovery still depends on Nomad retaining its records; a missing job is not proof
+that submission never happened, and this contract adds no exactly-once guarantee
+after collection or automatic retry mechanism. A returned handle establishes
+submission/retrieval, not worker success, artifact delivery or goal completion.
+
+The first actual slice should prove **one authorized recorded MCP launch call,
+one ready attempt, one deterministic worker and zero AI sessions** on Nomad.
+Check the structured result and audit link to the attempt/operator/exact grant,
+then use a fresh process with only the workspace and attempt ID to find the same
+execution. Separately, invoke the same tool/attempt directly without authority
+and prove zero scheduler requests, not merely zero extra allocations. Production
+must remain independent of `tests/`, archived evidence scripts and phase-specific
+fixtures; deterministic workers are supplied only by acceptance setup.
+
+### Inspection prerequisite
+
+The between-reads finding at `944f2a9` was fixed in `2c41786`. Bound inspection
+checks both the first job response and the returned allocation's embedded job
+against the saved worker identity, and checks its `JobID`, before attributing an
+allocation, status or exit code. A mismatch is `unavailable` with no attributed
+outcome. The [existing fixture regression and capture](../phase3/SLICE20_ALLOCATION_EVIDENCE.md)
+cover job-ID reuse between reads and the matching-attempt case. Preserve the
+initial-job identity and redirect regressions as well; add no second inspector.
+
+The Kiro probe, shared skill-prompt wording, CLI catalog/checkout dependency and
+validator-import cleanup remain separate from this first consumer boundary.
+
+### Pre-slice verification
+
+The inspection correction was already present at code revision `2c41786`; no
+new production or test changes were needed for this handoff. Verification used
+only local HTTP fixtures and temporary workspaces, with zero AI sessions and no
+live cluster:
+
+```text
+uv run --locked --all-packages pytest -q -W error packages/harness_api/tests/test_attempt_execution.py -k 'between_reads or fresh_process_finds_original_execution'
+5 passed, 48 deselected in 3.35s
+
+make check
+All checks passed! (lint and formatting)
+
+PYTHONWARNINGS=error make test
+================ 438 passed, 16 deselected in 67.94s (0:01:07) =================
+```
+
+The focused cases verify refusal of another attempt's allocation and successful
+fresh-process lookup of the matching attempt, including an uncertain submission.
+All 37 pre-existing evidence scripts/captures passed their recorded SHA-256
+comparison. The next implementation is the actual recorded MCP launch consumer
+and its missing trusted runtime/grant plumbing, followed by the real-cluster
+acceptance described above.
+
+## Boundary review at `02c8e22`
+
+The observations below retain their recorded revision and verification scope;
+they do not describe new consumer paths implemented by this pre-slice.
+
 > I would like to do some boundary inspections on the whole system especially look for consumer paths or accidental wired in paths o old tests or one off scripts
 
 I traced the shipped entrypoints at `02c8e22`. **I found no production path that invokes a historical slice evidence script, imports the deterministic Nomad fixture, or launches a worker from the web mock.** I did find one old experiment mode baked into a shipped image, one CLI dependency on the source checkout, and one audit boundary worth settling before Phase 4.
