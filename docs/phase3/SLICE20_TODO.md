@@ -89,3 +89,14 @@ binding stores intent, while `record_launch` and `record_exit` keep their existi
 container meanings. No operator launch surface, provisioning, automatic execution
 retry or durable outcome history was added. Slice 18 lifecycle acceptance stays
 pending for a separate downtime window; this run touched no real Nomad cluster.
+
+
+## Inspection follow-up
+
+[SLICE20_INSPECTION_EVIDENCE.md](SLICE20_INSPECTION_EVIDENCE.md) records the two
+inspection corrections after review: match the fetched worker attempt/job
+metadata to the saved binding before attributing an outcome, and reject HTTP
+redirects during bound inspection. Five regressions reproduced the failures;
+101 focused cases and 436 offline cases now pass, with lint, formatting and
+production type checks passing. The submission walkthrough also supplies the
+required model and effort. The original evidence capture remains unchanged.

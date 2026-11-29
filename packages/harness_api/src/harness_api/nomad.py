@@ -6,7 +6,7 @@ import re
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from .execution import ExecutionState, WorkloadSpec, WorkloadStatus
 from .models.work import validate_attempt_id
@@ -51,6 +51,11 @@ class StartOutcomeUnknown(RuntimeError):
     """Registration may have committed. Retry with the original ID and spec."""
 
 
+class _NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class NomadBackend:
     def __init__(self, address: str, *, timeout: float = 5):
         self.address = address.rstrip("/")
@@ -64,7 +69,7 @@ class NomadBackend:
             raise ValueError("Supply the HTTP API address of a running Nomad cluster.")
         self.timeout = timeout
 
-    def _request(self, method, path, body=None):
+    def _request(self, method, path, body=None, *, follow_redirects=True):
         data = None if body is None else json.dumps(body).encode()
         request = Request(
             f"{self.address}/v1/{path}",
@@ -72,7 +77,10 @@ class NomadBackend:
             method=method,
             headers={"Content-Type": "application/json"},
         )
-        with urlopen(request, timeout=self.timeout) as response:
+        open_request = (
+            urlopen if follow_redirects else build_opener(_NoRedirects()).open
+        )
+        with open_request(request, timeout=self.timeout) as response:
             return json.load(response)
 
     @staticmethod
@@ -199,11 +207,30 @@ class NomadBackend:
             )
         return handle
 
-    def inspect(self, handle: str) -> WorkloadStatus:
+    def inspect(
+        self, handle: str, *, expected_attempt_id: str | None = None
+    ) -> WorkloadStatus:
+        """Observe a job, optionally requiring its saved worker identity and destination."""
         path = self._job_path(handle)
-        job = self._request("GET", path)
+        if expected_attempt_id is not None:
+            validate_attempt_id(expected_attempt_id)
+
+        def read(path):
+            return self._request(
+                "GET", path, follow_redirects=expected_attempt_id is None
+            )
+
+        job = read(path)
+        if expected_attempt_id is not None and (
+            not self._owns_job(handle, job)
+            or job["Meta"].get("harness_execution_version") != "worker-1"
+            or job["Meta"].get("harness_worker_attempt_id") != expected_attempt_id
+        ):
+            raise WorkloadConflictError(
+                f"Job {handle} does not match the bound worker attempt {expected_attempt_id}."
+            )
         # The default includes replacements and excludes older, purged job instances.
-        allocations = self._request("GET", f"{path}/allocations") or []
+        allocations = read(f"{path}/allocations") or []
         state: ExecutionState
         if not allocations:
             state = "stopped" if job["Stop"] else "pending"
@@ -211,7 +238,7 @@ class NomadBackend:
                 state = "unknown"
             return WorkloadStatus(state, handle)
         ordered = sorted(allocations, key=lambda a: (a["CreateIndex"], a["ID"]))
-        alloc = self._request("GET", f"allocation/{ordered[0]['ID']}")
+        alloc = read(f"allocation/{ordered[0]['ID']}")
         replacements = [a["ID"] for a in ordered[1:]]
         original_id = alloc["ID"]
         if alloc.get("PreviousAllocation"):

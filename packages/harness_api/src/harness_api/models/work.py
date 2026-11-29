@@ -822,7 +822,9 @@ class WorkAPI(WorkspaceDatabase):
             return result
         backend = NomadBackend(binding["nomad_address"])
         try:
-            result["status"] = backend.inspect(binding["job_id"])
+            result["status"] = backend.inspect(
+                binding["job_id"], expected_attempt_id=binding["attempt_id"]
+            )
         except HTTPError as error:
             error.close()
             job_url = f"{backend.address}/v1/{nomad_job_path(binding['job_id'])}"

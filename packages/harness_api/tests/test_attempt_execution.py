@@ -9,8 +9,9 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import asdict
-from threading import Barrier
+from dataclasses import asdict, replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Barrier, Thread
 
 import pytest
 
@@ -234,7 +235,8 @@ def test_inspection_releases_sqlite_snapshot_and_preserves_backend_observation(
 ):
     path, _, work, _, attempt, _ = workspace
     backend, jobs, requests, allocations, state = cluster
-    handle = backend.start_worker(*worker_inputs)
+    selection, runtime = worker_inputs
+    handle = backend.start_worker(replace(selection, attempt_id=attempt["id"]), runtime)
     work.bind_attempt_execution(attempt["id"], backend.address, handle)
     allocations.extend(
         [
@@ -290,7 +292,8 @@ def test_unavailable_observations_never_become_execution_or_container_outcomes(
 ):
     _, _, work, _, attempt, _ = workspace
     backend, jobs, requests, allocations, state = cluster
-    handle = backend.start_worker(*worker_inputs)
+    selection, runtime = worker_inputs
+    handle = backend.start_worker(replace(selection, attempt_id=attempt["id"]), runtime)
     saved = work.bind_attempt_execution(attempt["id"], backend.address, handle)
     work.record_launch(attempt["id"], "old-container", "sha256:" + "c" * 64)
     work.record_exit(attempt["id"], 0)
@@ -322,6 +325,103 @@ def test_unavailable_observations_never_become_execution_or_container_outcomes(
     assert result["binding"] == saved and result["status"] is None and result["error"]
     assert work.get_attempt_details(attempt["id"]) == before
     assert len(requests) == 1 and not state["deletes"]
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["attempt", "job", "record-id", "missing-metadata"]
+)
+def test_bound_inspection_never_attributes_another_execution(
+    workspace, cluster, worker_inputs, mismatch
+):
+    _, _, work, _, attempt, _ = workspace
+    backend, jobs, requests, allocations, state = cluster
+    selection, runtime = worker_inputs
+    handle = backend.start_worker(replace(selection, attempt_id=attempt["id"]), runtime)
+    saved = work.bind_attempt_execution(attempt["id"], backend.address, handle)
+    allocations.append(
+        {
+            "ID": "another-workers-success",
+            "CreateIndex": 1,
+            "ClientStatus": "complete",
+            "DesiredStatus": "run",
+            "TaskStates": {
+                "workload": {"Events": [{"Type": "Terminated", "ExitCode": 0}]}
+            },
+        }
+    )
+    if mismatch == "attempt":
+        jobs[handle]["Meta"]["harness_worker_attempt_id"] = "another-attempt"
+    elif mismatch == "job":
+        jobs[handle]["Meta"]["harness_worker_job_id"] = "another-job"
+    elif mismatch == "record-id":
+        jobs[handle]["ID"] = "another-job"
+    else:
+        jobs[handle]["Meta"] = None
+    before = copy.deepcopy(jobs), work.get_attempt_details(attempt["id"])
+    state["reads"].clear()
+    result = work.inspect_attempt_execution(attempt["id"])
+    assert result["availability"] == "unavailable"
+    assert result["binding"] == saved and result["status"] is None and result["error"]
+    assert state["reads"] == [f"/v1/job/{handle}"]
+    assert len(requests) == 1 and not state["deletes"]
+    assert (jobs, work.get_attempt_details(attempt["id"])) == before
+
+
+def test_bound_inspection_rejects_redirect_without_contacting_another_cluster(
+    workspace, cluster, worker_inputs
+):
+    _, _, work, _, attempt, _ = workspace
+    destination, _, requests, allocations, state = cluster
+    selection, runtime = worker_inputs
+    handle = destination.start_worker(
+        replace(selection, attempt_id=attempt["id"]), runtime
+    )
+    allocations.append(
+        {
+            "ID": "redirected-success",
+            "CreateIndex": 1,
+            "ClientStatus": "complete",
+            "DesiredStatus": "run",
+            "TaskStates": {
+                "workload": {"Events": [{"Type": "Terminated", "ExitCode": 0}]}
+            },
+        }
+    )
+    source_reads = []
+
+    class Redirect(BaseHTTPRequestHandler):
+        def do_GET(self):
+            source_reads.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", destination.address + self.path)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Redirect) as source:
+        thread = Thread(target=source.serve_forever, daemon=True)
+        thread.start()
+        try:
+            saved = work.bind_attempt_execution(
+                attempt["id"], f"http://127.0.0.1:{source.server_port}", handle
+            )
+            before = work.get_attempt_details(attempt["id"])
+            state["reads"].clear()
+            result = work.inspect_attempt_execution(attempt["id"])
+            assert result["availability"] == "unavailable"
+            assert (
+                result["binding"] == saved
+                and result["status"] is None
+                and result["error"]
+            )
+            assert source_reads == [f"/v1/job/{handle}"]
+            assert state["reads"] == []
+            assert len(requests) == 1 and not state["deletes"]
+            assert work.get_attempt_details(attempt["id"]) == before
+        finally:
+            source.shutdown()
+            thread.join()
 
 
 def test_unbound_and_unreachable_ignore_environment_destinations(

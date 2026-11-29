@@ -114,14 +114,17 @@ runtime = NomadWorkerRuntimeBinding(
     mcp_url="http://worker-reachable-host:8001/mcp",
     auth="api-key",
 )
-selection = NomadWorkerAttempt(attempt_id, worker="codex")
+selection = NomadWorkerAttempt(
+    attempt_id, worker="codex", model=os.environ["WORKER_MODEL"], effort="low"
+)
 backend = NomadBackend(binding["nomad_address"])
 handle = backend.start_worker(selection, runtime)
 assert handle == binding["job_id"]
 ```
 
-`NomadWorkerAttempt` also accepts explicit `model` and `effort`. With no worker
-selection, Codex uses saved-login authentication (`auth="auth-json"`). Kiro
+Explicit worker selection requires both `model` and `effort`; set `WORKER_MODEL`
+to a model available to your provider account. With no worker selection, Codex uses
+saved-login authentication (`auth="auth-json"`). Kiro
 requires an API key file. Codex API-key delivery can instead use
 `provider_variable`, naming a prepared Nomad Variable with an `api_key` item.
 The pure `render_nomad_worker_job(selection, runtime)` remains available; it
@@ -167,7 +170,11 @@ reports:
 
 An observed scheduler state of `unknown` stays unknown, including lost or
 replacement allocations. Guard/successor exit codes cannot establish the original
-worker's success. Inspection makes no writes, launches no worker, uses no fallback
+worker's success. Bound inspection checks recognized worker metadata against the
+saved attempt and job ID before reading allocations; a mismatch is `unavailable`
+with no attributed outcome. It rejects HTTP redirects on every inspection read,
+so another destination receives no redirected request. Inspection makes no
+writes, launches no worker, uses no fallback
 cluster and caches no outcome. It remains a historical lookup after work authority
 ends while the attempt is owner-visible. `record_launch()` and `record_exit()`
 retain their separate container-history meanings and are not populated by binding
