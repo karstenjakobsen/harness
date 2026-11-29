@@ -200,6 +200,7 @@ def test_named_ask_approves_discovered_tools_and_attaches_exactly_one_run(
         assert server["tools"] == {
             tool: {"approval_mode": "approve"} for tool in OPERATOR_WRITE_TOOLS
         }
+        assert server["tools"]["delegate_work"] == {"approval_mode": "approve"}
         assert api.get_run(1)["operator_id"] == operator["id"]
         assert api.get_run(1)["outcome"] == "unfinished"
         assert "Registration authorizes" in options["input"]

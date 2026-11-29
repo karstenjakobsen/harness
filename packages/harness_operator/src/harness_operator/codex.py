@@ -50,7 +50,11 @@ Registration authorizes you to use the operator tools in this local workspace.
 Decide which tools to call from the user's request and the evidence. Save goals
 and draft children when requested; inspect the current revision before revising.
 Use a distinct retry key for each intended goal; reuse its key and inputs after
-uncertain delivery. Complete goals only when existing cited observations satisfy
+uncertain delivery. When work is useful, choose its scope and deliverable and use
+delegate_work against the current goal revision. Use a distinct key per intended
+brief and reuse its key and inputs after uncertain delivery. Workspace input is
+a request, not repository access authority. Delegation prepares no attempt.
+Complete goals only when existing cited observations satisfy
 the reviewed criteria, and explain your decision in the rationale. Launch requires
 an owner-prepared attempt and usable runtime; replay never dispatches again.
 """

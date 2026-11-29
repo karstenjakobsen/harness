@@ -13,8 +13,10 @@ from pathlib import Path
 import pytest
 from launch_support import stdio_session
 
-from harness_api import DATABASE_PATH, GoalAPI, OperatorAPI, RunNotFoundError
+from harness_api import DATABASE_PATH, GoalAPI, OperatorAPI, RunNotFoundError, WorkAPI
 from harness_mcp.startup import operator_mcp_arguments
+
+pytest_plugins = ("test_nomad",)
 
 
 @pytest.fixture
@@ -230,3 +232,98 @@ def test_tool_failure_is_audited_under_the_named_registration(cold_cli):
     (call,) = run["calls"]
     assert call["tool"] == "create_goal" and call["outcome"] == "denied"
     assert call["committed_revision"] is None and api.list_goals() == []
+
+
+def test_delegate_and_second_operator_recovers_commit_from_goal(
+    cold_cli, tmp_path, cluster
+):
+    workspace, invoke, _, environment = cold_cli
+    backend, _, posts, _, state = cluster
+    environment["HARNESS_NOMAD_ADDR"] = backend.address
+    options = ["--workspace", str(workspace)]
+    planner = invoke("register", "planner", *options)
+    reviewer = invoke("register", "reviewer", *options)
+
+    def call(name, tool, arguments):
+        return invoke(
+            "call", *options, "--operator", name, tool, "--json", json.dumps(arguments)
+        )
+
+    discovery = invoke("call", *options, "--operator", "planner", "--list")
+    tool = next(t for t in discovery["tools"] if t["name"] == "delegate_work")
+    assert set(tool["inputSchema"]["properties"]) == {
+        "goal_id",
+        "expected_revision",
+        "brief",
+        "workspace_input",
+        "retry_key",
+    }
+    assert tool["annotations"]["idempotentHint"]
+    goal = call(
+        "planner", "create_goal", {"title": "Write a report", "retry_key": "goal"}
+    )
+    arguments = {
+        "goal_id": goal["goal_id"],
+        "expected_revision": goal["revision"],
+        "brief": "Write report.txt with the five largest Danish cities, one per line.",
+        "workspace_input": {"source_path": None, "base_sha": None},
+        "retry_key": "report",
+    }
+    item = call("planner", "delegate_work", arguments)
+    assert item["brief"] == arguments["brief"]
+    assert item["goal_id"] == goal["goal_id"] and item["goal_revision"] == 1
+    assert item["operator_id"] == planner["id"]
+    assert (
+        item["source_path"] is item["base_sha"] is item["delegation_grant_id"] is None
+    )
+    found = call("reviewer", "get_goal_work", {"goal_id": goal["goal_id"]})
+    saved = found["items"][0]
+    assert saved["id"] == item["id"] and saved["brief"] == item["brief"]
+    assert (
+        saved["source_path"]
+        is saved["base_sha"]
+        is saved["delegation_grant_id"]
+        is None
+    )
+    assert (
+        saved["committing_call"] == item["committing_call"] and saved["attempts"] == []
+    )
+    commit = saved["committing_call"]
+    history = call("reviewer", "get_run", {"run_id": commit["run_id"]})
+    assert history["operator_id"] == planner["id"]
+    committed = next(c for c in history["calls"] if c["sequence"] == commit["sequence"])
+    assert committed["outcome"] == "returned" and committed["tool"] == "delegate_work"
+    assert committed["target_revision"] == 1
+    assert committed["committed_work_item_id"] == item["id"]
+    assert committed["retrieved_work_item_id"] is None
+    assert call("planner", "delegate_work", arguments) == item
+    api = GoalAPI(workspace / DATABASE_PATH)
+    with closing(sqlite3.connect(workspace / DATABASE_PATH)) as db:
+        reader_ids = [
+            r[0]
+            for r in db.execute(
+                "SELECT id FROM operator_runs WHERE standing_operator_id = ? ORDER BY id",
+                (reviewer["id"],),
+            )
+        ]
+        last = db.execute("SELECT max(id) FROM operator_runs").fetchone()[0]
+        for table in ("work_attempts", "attempt_launches", "work_delegation_grants"):
+            assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+    reads = [api.get_run(run_id) for run_id in reader_ids]
+    assert [r["operator_id"] for r in reads] == [reviewer["id"]] * 2
+    assert reads[0]["calls"][0]["work_read"] == found
+    assert reads[1]["calls"][0]["target_run_id"] == commit["run_id"]
+    assert (
+        reads[1]["calls"][0]["returned_history"]["calls"][0]["committed_work_item_id"]
+        == item["id"]
+    )
+    assert api.get_run(last)["calls"][0]["retrieved_work_item_id"] == item["id"]
+    assert WorkAPI(workspace / DATABASE_PATH).list_work_items(goal["goal_id"]) == [item]
+    assert api.get_goal(goal["goal_id"])["status"] == "draft"
+    assert posts == state["reads"] == state["deletes"] == []
+    assert not (tmp_path / DATABASE_PATH).exists()
+    print(
+        f"Cold delegation: planner={planner['id']} committed item={item['id']} at {commit}; "
+        f"reviewer={reviewer['id']} recovered brief and commit using only goal lookup; "
+        "fresh-process replay retrieved one item; zero attempts, grants, AI sessions and scheduler calls."
+    )

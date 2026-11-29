@@ -80,7 +80,7 @@ class WorkItem(TypedDict):
     source_path: str | None
     base_sha: str | None
     created_at: str
-    delegation_grant_id: NotRequired[int]
+    delegation_grant_id: NotRequired[int | None]
     committing_call: NotRequired[CallReference]
 
 
@@ -151,6 +151,10 @@ class WorkReviewItem(TypedDict):
     brief: str
     skills: list[SkillReference]
     created_at: str
+    source_path: str | None
+    base_sha: str | None
+    delegation_grant_id: NotRequired[int | None]
+    committing_call: NotRequired[CallReference]
     attempts: list[WorkReviewAttempt]
 
 
@@ -489,9 +493,14 @@ class WorkAPI(WorkspaceDatabase):
                         brief=item["brief"],
                         skills=item["skills"],
                         created_at=item["created_at"],
+                        source_path=item["source_path"],
+                        base_sha=item["base_sha"],
                         attempts=attempts,
                     )
                 )
+                if "committing_call" in item:
+                    items[-1]["committing_call"] = item["committing_call"]
+                    items[-1]["delegation_grant_id"] = item["delegation_grant_id"]
             result = GoalWork(goal_id=goal_id, current_revision=revision, items=items)
             self._save_review(db, call, goal_id, result)
             return result
@@ -1085,7 +1094,7 @@ class WorkAPI(WorkspaceDatabase):
         ).hexdigest()
         with self._write() as db:
             attempt = db.execute(
-                """SELECT call.*, run.delegation_grant_id, run.outcome AS run_outcome
+                """SELECT call.*, run.delegation_grant_id, run.standing_operator_id, run.outcome AS run_outcome
                    FROM run_calls AS call JOIN operator_runs AS run ON run.id = call.run_id
                    WHERE call.run_id = ? AND call.sequence = ? AND run.owner_user_id = ?""",
                 (call["run_id"], call["sequence"], ADMIN_USER_ID),
@@ -1098,16 +1107,27 @@ class WorkAPI(WorkspaceDatabase):
                 or attempt["target_goal_id"] != goal_id
                 or attempt["target_revision"] != expected_revision
                 or attempt["target_run_id"] is not None
-                or attempt["delegation_grant_id"] is None
             ):
                 raise WorkAuthorizationError(
                     "The recorded call does not authorize this delegation."
                 )
-            grant = self._delegation_grant(db, attempt["delegation_grant_id"])
-            if grant["goal_id"] != goal_id:
-                raise WorkAuthorizationError(
-                    "The delegation grant does not cover this goal."
-                )
+            grant_id = attempt["delegation_grant_id"]
+            standing_operator_id = attempt["standing_operator_id"]
+            if standing_operator_id is not None:
+                if not active_registration(db, standing_operator_id, ADMIN_USER_ID):
+                    raise WorkAuthorizationError(
+                        "The operator registration is inactive."
+                    )
+                operator_id = standing_operator_id
+            elif grant_id is not None:
+                grant = self._delegation_grant(db, grant_id)
+                if grant["goal_id"] != goal_id:
+                    raise WorkAuthorizationError(
+                        "The delegation grant does not cover this goal."
+                    )
+                operator_id = grant["operator_id"]
+            else:
+                raise WorkAuthorizationError("Delegation authority is required.")
             if (
                 db.execute(
                     "SELECT 1 FROM run_call_work_items WHERE run_id = ? AND sequence = ?",
@@ -1119,13 +1139,12 @@ class WorkAPI(WorkspaceDatabase):
                     "This call already saved a work result. Use a new call to retry."
                 )
             prior = db.execute(
-                "SELECT work_item_id, fingerprint FROM work_delegations WHERE grant_id = ? AND retry_key = ?",
-                (grant["id"], retry_key),
+                """SELECT work_item_id, fingerprint FROM work_delegations
+                   WHERE grant_id IS ? AND operator_id IS ? AND retry_key = ?""",
+                (grant_id, standing_operator_id, retry_key),
             ).fetchone()
             if prior is not None:
-                self._validate_work_target(
-                    db, goal_id, expected_revision, grant["operator_id"]
-                )
+                self._validate_work_target(db, goal_id, expected_revision, operator_id)
                 if prior["fingerprint"] != fingerprint:
                     raise WorkConflictError(
                         "This retry key identifies different work inputs."
@@ -1136,15 +1155,15 @@ class WorkAPI(WorkspaceDatabase):
                     db,
                     goal_id,
                     expected_revision,
-                    grant["operator_id"],
+                    operator_id,
                     brief,
                     source_path=source_path,
                     base_sha=base_sha,
                 )
                 item_id, kind = item["id"], "committed"
                 db.execute(
-                    "INSERT INTO work_delegations(work_item_id,grant_id,retry_key,fingerprint) VALUES (?,?,?,?)",
-                    (item_id, grant["id"], retry_key, fingerprint),
+                    "INSERT INTO work_delegations(work_item_id,grant_id,operator_id,retry_key,fingerprint) VALUES (?,?,?,?,?)",
+                    (item_id, grant_id, standing_operator_id, retry_key, fingerprint),
                 )
             db.execute(
                 "INSERT INTO run_call_work_items(run_id,sequence,work_item_id,kind) VALUES (?,?,?,?)",

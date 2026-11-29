@@ -25,6 +25,8 @@ operator register planner
 operator call --operator planner --list
 operator call --operator planner create_goal --json '{"title":"Write hello.py","retry_key":"hello"}'
 operator call --operator planner get_goal_tree --json '{"goal_id":1}'
+operator call --operator planner delegate_work --json '{"goal_id":1,"expected_revision":1,"brief":"Write hello.py and submit it.","workspace_input":{"source_path":null,"base_sha":null},"retry_key":"hello-brief"}'
+operator call --operator planner get_goal_work --json '{"goal_id":1}'
 operator ask --operator planner "Review my saved goal and suggest the next step."
 ```
 

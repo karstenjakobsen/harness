@@ -42,11 +42,19 @@ Malformed arguments and MCP errors produce nonzero exits and stderr diagnostics.
 Tool discovery is authoritative; adding an MCP tool requires no CLI adapter change.
 
 Named sessions can save goals and draft children, revise goals, complete goals
-using existing observations and a rationale, and launch a prepared attempt.
+using existing observations and a rationale, delegate work briefs, and launch a
+prepared attempt.
 These use standing registration authority and retain null grant IDs. Creation
 retry keys belong to the numeric registration across its runs: reuse the same
 key and inputs after uncertain delivery, and use a new key for another goal.
 Children start at revision 1 as drafts. Parent completion remains a separate decision.
+
+When work is useful, `delegate_work` saves the operator's chosen brief against an
+open goal's current revision. Delegation retry keys also belong to the numeric
+registration across runs, separately from goal creation keys. No worker attempt
+is prepared or launched. Another named operator can recover the brief and its
+committing call with `get_goal_work`, starting from the goal ID. See the
+[delegation workflow](worker-handoff.md#delegate-a-work-brief-through-mcp).
 
 Local workspace access is the trust boundary: anyone able to start Harness there
 can select an operator by name. The owner can revoke it with

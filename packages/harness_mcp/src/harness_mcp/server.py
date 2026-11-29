@@ -15,7 +15,7 @@ from mcp.types import (
     Tool,
     ToolAnnotations,
 )
-from pydantic import Field, ValidationError
+from pydantic import ConfigDict, Field, ValidationError, with_config
 
 from harness_api import (
     DATABASE_PATH,
@@ -57,7 +57,9 @@ from harness_api import (
     WorkAuthorizationError,
     WorkConflictError,
     WorkExecutionReview,
+    WorkItem,
     WorkNotFoundError,
+    WorkspaceInput,
     WorkspaceStorageError,
     WorkValidationError,
     read_launch_configuration,
@@ -79,6 +81,11 @@ class SkillList(TypedDict):
 
 class GoalList(TypedDict):
     goals: list[GoalSummary]
+
+
+@with_config(ConfigDict(extra="forbid", strict=True))
+class DelegationWorkspaceInput(WorkspaceInput):
+    """Preserve the domain input's exact fields through MCP validation."""
 
 
 @dataclass
@@ -163,6 +170,7 @@ class HarnessServer(FastMCP):
                 "create_subgoal": "expected_parent_revision",
                 "complete_goal": "expected_revision",
                 "revise_goal": "expected_revision",
+                "delegate_work": "expected_revision",
                 "get_goal_progress": "revision",
                 "read_skill": "revision",
             }.get(tool)
@@ -218,6 +226,12 @@ class HarnessServer(FastMCP):
                 elif tool == "launch_attempt":
                     api.finish_tool_call(
                         call, "returned", returned_launch=result.structuredContent
+                    )
+                elif tool == "delegate_work":
+                    api.finish_tool_call(
+                        call,
+                        "returned",
+                        returned_work_item_id=result.structuredContent["id"],
                     )
                 elif tool in SKILL_TOOLS:
                     items = (
@@ -431,6 +445,29 @@ def create_server(
 
     # Register for direct-invocation denial too; discovery checks live authority.
     work = WorkAPI(api.database_path, launch_configuration=launch_configuration)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    def delegate_work(
+        goal_id: PositiveInteger,
+        expected_revision: PositiveInteger,
+        brief: str,
+        workspace_input: DelegationWorkspaceInput,
+        retry_key: str,
+    ) -> WorkItem:
+        """Save an immutable work brief when you decide a goal needs delegation.
+
+        Choose the scope and deliverable; optional skill hints belong in the brief.
+        Reuse the key and inputs after uncertain delivery. This prepares no attempt.
+        Workspace input requests repository access but does not authorize it.
+        """
+        return work.delegate_work(
+            goal_id,
+            expected_revision,
+            brief,
+            workspace_input,
+            retry_key,
+            call=server.audited_invocation().call,
+        )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
     def launch_attempt(attempt_id: str) -> LaunchResult:

@@ -295,11 +295,14 @@ CREATE INDEX work_items_by_goal ON work_items(goal_id, id);
 
 CREATE TABLE work_delegations (
     work_item_id INTEGER PRIMARY KEY REFERENCES work_items(id),
-    grant_id INTEGER NOT NULL REFERENCES work_delegation_grants(id),
+    grant_id INTEGER REFERENCES work_delegation_grants(id),
+    operator_id INTEGER REFERENCES operators(id),
     retry_key TEXT NOT NULL CHECK (length(trim(retry_key)) > 0),
     fingerprint TEXT NOT NULL,
-    UNIQUE (grant_id, retry_key)
+    CHECK ((grant_id IS NOT NULL) + (operator_id IS NOT NULL) = 1)
 ) STRICT;
+CREATE UNIQUE INDEX scoped_delegation_retry ON work_delegations(grant_id, retry_key) WHERE grant_id IS NOT NULL;
+CREATE UNIQUE INDEX registered_delegation_retry ON work_delegations(operator_id, retry_key) WHERE operator_id IS NOT NULL;
 
 -- One call has one immutable result, including when its reply is lost.
 CREATE TABLE run_call_work_items (

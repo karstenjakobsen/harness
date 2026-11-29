@@ -45,6 +45,7 @@ OPERATOR_WRITE_TOOLS: tuple[HarnessTool, ...] = (
     "create_subgoal",
     "revise_goal",
     "launch_attempt",
+    "delegate_work",
 )
 type RunOutcome = Literal["unfinished", "succeeded", "failed"]
 type CallOutcome = Literal["unfinished", "returned", "denied", "failed"]

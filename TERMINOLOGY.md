@@ -148,26 +148,31 @@ contents.
 
 Preparation, execution outcome and artifact submission are separate facts. An externally run attempt may have no recorded container, image or exit code. The attempt ID is a lookup key. Its credential, saved in a private runtime file by the owner CLI, establishes worker authority. Revocation or replacement invalidates the old credential on every request.
 
-`WorkAPI.delegate_work` saves an assignment under the grant bound to its recorded
-operator call. Delegated work items add `delegation_grant_id` and
+`WorkAPI.delegate_work` saves an assignment under the standing registration or
+exact scoped delegation grant bound to its recorded operator call. Delegated
+work items add `delegation_grant_id` (null for standing authority) and
 `committing_call`; owner-created items leave those fields absent. The item,
 retry identity and committing-call link commit together. Each call can save one
 result. A replay uses a new call and records retrieval while preserving the
 original committing call. Run history distinguishes `committed_work_item_id`
 from `retrieved_work_item_id`, including when reply delivery is unfinished.
 
-A delegation retry key belongs to its exact grant. The same key and normalized
-assignment inputs recover the original item only while the operator, grant,
+A delegation retry key belongs to its stable numeric registration across runs,
+or its exact scoped grant, in separate namespaces. Different registrations can
+use the same key independently. The same key and normalized assignment inputs
+recover the original item only while the operator, bound authority,
 open goal and current revision remain valid. A changed revision rejects even an
-identical replay; the saved item and original call remain discoverable through
-history. Delegation creates zero attempts and changes no goal state.
+identical replay; `get_goal_work` still returns the saved brief, submission
+revision and original committing call. Delegation creates zero attempts and
+changes no goal state.
 
 For delegation, `WorkspaceInput` contains `source_path` and `base_sha`, both null
 for an empty workspace or an absolute path and full commit SHA for a requested
 repository. Paths are normalized lexically without reading the repository or
 resolving symlinks. Accepting this requested input authorizes no repository
-access. Access authorization belongs to a future launch operation. Delegation
-creation remains a public Python operation. Run inspection uses the same
+access. Access authorization belongs to trusted attempt preparation. Delegation
+is available through public Python and recorded operator MCP, including `call`
+and named `ask`. Run inspection uses the same
 `OperatorRun` response through Python, HTTP and MCP, with a nullable
 `delegation_grant_id`. `WorkDelegationRun` is a compatibility name for that type.
 

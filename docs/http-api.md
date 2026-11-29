@@ -63,8 +63,8 @@ The revision list remains available at `/goals/{goal_id}/history`.
 
 Follow a `run_id` to `GET /runs/{run_id}`. An advisory run has null operator and
 grant fields. A named local run uses mode `delegated` with a stable `operator_id` and null grant fields; a scoped delegated run identifies the operator and exact grant. Operator completion records retain `recorded_by_operator_id` and have `completion_grant_id: null` when registration supplied authority. Original launches likewise retain their operator and originating call with `grant_id: null` for standing authority.
-Work delegation runs retain `delegation_grant_id` in Python, HTTP and MCP;
-that field is null on other runs. Completion runs retain `completion_grant_id` and `granted_goal_id`. A run with
+Work delegation runs retain their exact scoped `delegation_grant_id` in Python,
+HTTP and MCP; named sessions retain null even when delegating work. Completion runs retain `completion_grant_id` and `granted_goal_id`. A run with
 a creation or revision grant includes `definition_grant` with `id`, `operator_id`,
 `action`, and `goal_id`. The action is `create_goal` for top-level creation with
 `goal_id: null`, `create_subgoal` with the parent’s ID, or `revise_goal` for a single goal. The run outcome is
@@ -168,7 +168,8 @@ launch admission is the public Python/recorded MCP operation described in the
 
 Recorded work-review calls expose requested/resolved artifact IDs and attempt
 identities plus a nullable `work_read` result reference. Discovery references keep
-immutable briefs and exact attempt/artifact associations; execution references
+immutable briefs, saved workspace inputs, delegation grant/committing-call
+provenance where present, and exact attempt/artifact associations; execution references
 keep the observation made by that call; content references keep the exact saved
 artifact metadata, representation status, encoding and byte count without
 repeating the text. Later run reads retain those snapshots. Only a returned

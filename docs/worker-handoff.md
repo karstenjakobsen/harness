@@ -22,11 +22,52 @@ prerequisites and the destructive effect of cluster teardown.
 
 ## Current CLI boundary
 
-The operator CLI exposes `register`, `ask` and `call`. A prepared attempt can be
-launched through operator MCP, including `call`; preparing a new attempt from a
-goal remains a trusted public Python operation. Owner grants, scratch, credentials
+The operator CLI exposes `register`, `ask` and `call`. A named operator can save
+a work brief with `delegate_work` and launch an already-prepared attempt through
+MCP, including `call`. Preparing an attempt from a saved work item remains a
+trusted public Python operation. Owner grants, scratch, credentials
 and artifact export use `WorkAPI`. Worker MCP keeps a separate HTTP endpoint and
 its exact attempt credential; operator registration never substitutes for it.
+
+## Delegate a work brief through MCP
+
+In a fresh workspace, register a named operator and create a goal through `call`.
+Use the returned goal ID and current revision in the delegation arguments:
+
+```sh
+operator register planner
+operator call --operator planner create_goal --json '{"title":"Write a report","retry_key":"goal"}'
+operator call --operator planner delegate_work --json '{"goal_id":1,"expected_revision":1,"brief":"Write report.txt listing the five largest Danish cities, one per line, and submit it.","workspace_input":{"source_path":null,"base_sha":null},"retry_key":"report"}'
+operator register reviewer
+operator call --operator reviewer get_goal_work --json '{"goal_id":1}'
+```
+
+`delegate_work(goal_id, expected_revision, brief, workspace_input, retry_key)`
+returns the immutable `WorkItem`, including its ID, exact brief, goal ID and
+revision, delegating operator ID, saved `source_path`/`base_sha`, creation time,
+skills and `committing_call` (`run_id`/`sequence`). Standing registration supplies
+authority with `delegation_grant_id=null`. The operator decides scope and
+deliverable; optional skill hints go in the brief. The goal must be open at the
+expected current revision. This saves no attempt and changes no goal status.
+
+`workspace_input` requires exactly `source_path` and `base_sha`: null/null for
+empty input, or an absolute repository path and full lowercase 40-character Git
+SHA. Paths are normalized lexically without reading files or resolving symlinks.
+The requested repository is not authorized for access by accepting the brief.
+
+Reuse the same retry key and normalized inputs after uncertain delivery. Named
+keys belong to the numeric registration across runs; another operator has an
+independent namespace. Changed inputs conflict. A changed brief needs a new key
+and item. Every call, including replay, rechecks live authority and revision.
+Unregistration invalidates open sessions; reusing the name cannot revive them.
+
+A fresh `reviewer` uses the goal ID as its only lookup input; workspace and name
+are session inputs. `get_goal_work` returns the original brief, workspace input,
+delegation provenance and `attempts=[]` until execution. Follow `committing_call`
+with `get_run` to inspect who committed it. Replays record retrieval without
+replacing that reference. A lost reply followed by a goal edit rejects the stale
+write retry, but these reads retain the original brief, revision and committing
+call. Recorded reads append audit history and contact no scheduler.
 
 ## Prepare an attempt
 
@@ -71,6 +112,9 @@ retry_key, call=...)`. The model rechecks that grant and revision on every retry
 identical authorized inputs retrieve the original item and preserve its committing
 call. This creates no attempt. Delegated workers may discover the owner's current
 skill catalog; owner-created items permit only their explicitly pinned revisions.
+An attached MCP server using that recorded run exposes the same delegation tool.
+Scoped retry keys still belong to the exact grant; replacement grants require
+fresh sessions and cannot restore authority to old ones.
 
 ## Save the destination before submitting
 

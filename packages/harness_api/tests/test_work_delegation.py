@@ -30,7 +30,7 @@ EMPTY = WorkspaceInput(source_path=None, base_sha=None)
 
 
 @pytest.fixture
-def workspace(tmp_path):
+def workspace(tmp_path, request):
     path = tmp_path / "workspace.sqlite3"
     goals, work = GoalAPI(path), WorkAPI(path)
     parent = goals.create_goal("Parent", status="active")
@@ -38,8 +38,12 @@ def workspace(tmp_path):
         "Library deliverable", parent_goal_id=parent["id"], status="active"
     )
     operator = OperatorAPI(path).register_operator("Builder")
-    grant = work.grant_delegation(goal["id"], operator["id"])
-    run = goals.start_run(delegation_grant_id=grant["id"])
+    if getattr(request, "param", "scoped") == "registered":
+        grant = None
+        run = goals.start_run(operator_name="Builder")
+    else:
+        grant = work.grant_delegation(goal["id"], operator["id"])
+        run = goals.start_run(delegation_grant_id=grant["id"])
     return path, goals, work, goal, grant, run
 
 
@@ -63,10 +67,94 @@ def delegate(
     )
 
 
+def test_registered_retries_are_independent_and_reopen_with_provenance(tmp_path):
+    path = tmp_path / "workspace.sqlite3"
+    goals, work, operators = GoalAPI(path), WorkAPI(path), OperatorAPI(path)
+    goal = goals.create_goal("Write a report")
+    items = []
+    for name in ("planner", "builder"):
+        operator = operators.register_operator(name)
+        run = goals.start_run(operator_name=name)
+        call = start_call(goals, run, goal)
+        item = delegate(work, goal, call)
+        assert item["operator_id"] == operator["id"]
+        assert item["delegation_grant_id"] is None
+        assert item["committing_call"] == call
+        items.append(item)
+    assert items[0]["id"] != items[1]["id"]
+    assert items[0]["committing_call"] != items[1]["committing_call"]
+    goals, work = GoalAPI(path), WorkAPI(path)
+    run = goals.start_run(operator_name="planner")
+    assert delegate(work, goal, start_call(goals, run, goal)) == items[0]
+    assert (
+        goals.get_run(run["id"])["calls"][0]["retrieved_work_item_id"] == items[0]["id"]
+    )
+    with pytest.raises(WorkConflictError):
+        delegate(work, goal, start_call(goals, run, goal), brief="Changed brief")
+    assert work.list_work_items(goal["id"]) == items
+    assert goals.get_goal(goal["id"])["status"] == "draft"
+    assert all(work.list_attempts(item["id"]) == [] for item in items)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT count(*) FROM work_delegation_grants").fetchone() == (
+            0,
+        )
+    grant = work.grant_delegation(goal["id"], items[0]["operator_id"])
+    scoped = goals.start_run(delegation_grant_id=grant["id"])
+    separate = delegate(work, goal, start_call(goals, scoped, goal))
+    assert separate["id"] not in [item["id"] for item in items]
+    assert separate["delegation_grant_id"] == grant["id"]
+
+
+def test_registered_lost_reply_stale_retry_preserves_readable_commit(tmp_path):
+    path = tmp_path / "workspace.sqlite3"
+    goals, work = GoalAPI(path), WorkAPI(path)
+    OperatorAPI(path).register_operator("planner")
+    goal = goals.create_goal("Write a report")
+    run = goals.start_run(operator_name="planner")
+    original = start_call(goals, run, goal)
+    item = delegate(work, goal, original)
+    committed = goals.get_run(run["id"])["calls"][0]
+    goals.update_goal(goal["id"], title="Changed requirements")
+    retry = start_call(goals, run, goal)
+    with pytest.raises(WorkConflictError, match="current goal revision"):
+        delegate(work, goal, retry)
+    goals.finish_tool_call(retry, "denied")
+    calls = goals.get_run(run["id"])["calls"]
+    assert calls[0] == committed and committed["outcome"] == "unfinished"
+    assert calls[1]["outcome"] == "denied"
+    assert calls[1]["committed_work_item_id"] is None
+    assert calls[1]["retrieved_work_item_id"] is None
+    recovered = WorkAPI(path).get_goal_work(goal["id"])
+    assert recovered["current_revision"] == 2
+    saved = recovered["items"][0]
+    assert saved["brief"] == item["brief"] and saved["goal_revision"] == 1
+    assert saved["committing_call"] == original and saved["attempts"] == []
+    assert saved["source_path"] is saved["base_sha"] is None
+
+
+def test_registered_delegation_rechecks_numeric_identity_on_retry(tmp_path):
+    path = tmp_path / "workspace.sqlite3"
+    goals, work, operators = GoalAPI(path), WorkAPI(path), OperatorAPI(path)
+    operator = operators.register_operator("planner")
+    goal = goals.create_goal("Write a report")
+    run = goals.start_run(operator_name="planner")
+    item = delegate(work, goal, start_call(goals, run, goal))
+    operators.unregister_operator(operator["id"])
+    replacement = operators.register_operator("planner")
+    assert replacement["id"] != operator["id"]
+    for key in ("deliverable", "new"):
+        with pytest.raises(WorkAuthorizationError):
+            delegate(work, goal, start_call(goals, run, goal), key=key)
+    assert work.list_work_items(goal["id"]) == [item]
+    fresh = goals.start_run(operator_name="planner")
+    assert delegate(work, goal, start_call(goals, fresh, goal))["id"] != item["id"]
+
+
 @pytest.mark.parametrize(
     "source",
     [EMPTY, WorkspaceInput(source_path="/unavailable/repository", base_sha="a" * 40)],
 )
+@pytest.mark.parametrize("workspace", ["scoped", "registered"], indirect=True)
 def test_delegate_reopen_and_finish_preserves_attribution_and_zero_attempts(
     workspace, source
 ):
@@ -75,8 +163,8 @@ def test_delegate_reopen_and_finish_preserves_attribution_and_zero_attempts(
     parent = goals.get_goal(goal["parent_goal_id"])
     call = start_call(goals, run, goal)
     item = delegate(work, goal, call, workspace_input=source)
-    assert item["delegation_grant_id"] == grant["id"]
-    assert item["operator_id"] == grant["operator_id"]
+    assert item["delegation_grant_id"] == run["delegation_grant_id"]
+    assert item["operator_id"] == run["operator_id"]
     assert item["goal_id"] == goal["id"] and item["goal_revision"] == 1
     assert item["committing_call"] == call and item["brief"] == "Write a report."
     assert (
@@ -87,12 +175,12 @@ def test_delegate_reopen_and_finish_preserves_attribution_and_zero_attempts(
     assert reopened.get_work_item(item["id"]) == item
     assert reopened.list_work_items(goal["id"]) == [item]
     assert reopened.list_attempts(item["id"]) == []
-    assert reopened.get_delegation_grant(grant["id"]) == grant
+    if grant:
+        assert reopened.get_delegation_grant(grant["id"]) == grant
     history = GoalAPI(path).get_run(run["id"])
-    assert history["delegation_grant_id"] == grant["id"]
+    assert history["delegation_grant_id"] == run["delegation_grant_id"]
     assert (
-        history["operator_id"] == grant["operator_id"]
-        and history["mode"] == "delegated"
+        history["operator_id"] == run["operator_id"] and history["mode"] == "delegated"
     )
     assert history["calls"][0]["committed_work_item_id"] == item["id"]
     assert history["calls"][0]["outcome"] == "unfinished"
@@ -107,6 +195,7 @@ def test_delegate_reopen_and_finish_preserves_attribution_and_zero_attempts(
     )
 
 
+@pytest.mark.parametrize("workspace", ["scoped", "registered"], indirect=True)
 def test_one_commit_per_call_and_lost_reply_retrieval(workspace):
     path, goals, work, goal, _grant, run = workspace
     first_call = start_call(goals, run, goal)
@@ -136,6 +225,7 @@ def test_one_commit_per_call_and_lost_reply_retrieval(workspace):
 
 
 @pytest.mark.parametrize("changed", ["brief", "input", "revision"])
+@pytest.mark.parametrize("workspace", ["scoped", "registered"], indirect=True)
 def test_retry_key_conflicts_leave_original_item(workspace, changed):
     path, goals, work, goal, _grant, run = workspace
     item = delegate(work, goal, start_call(goals, run, goal))
@@ -296,6 +386,7 @@ def test_run_write_action_reports_live_delegation_authority(workspace, change):
         ("unregistered", WorkAuthorizationError),
     ],
 )
+@pytest.mark.parametrize("workspace", ["scoped", "registered"], indirect=True)
 def test_current_revision_and_lifecycle_checked_even_on_replay(
     workspace, change, error
 ):
@@ -314,8 +405,10 @@ def test_current_revision_and_lifecycle_checked_even_on_replay(
             )
     elif change == "deleted":
         goals.delete_goal(goal["id"])
+        if grant is None:
+            error = WorkNotFoundError
     else:
-        OperatorAPI(path).unregister_operator(grant["operator_id"])
+        OperatorAPI(path).unregister_operator(item["operator_id"])
     before = goals.get_run(run["id"])["calls"][0]
     for key in ("deliverable", "fresh-key"):
         with pytest.raises(error):
@@ -325,6 +418,7 @@ def test_current_revision_and_lifecycle_checked_even_on_replay(
     assert work.list_attempts(item["id"]) == []
 
 
+@pytest.mark.parametrize("workspace", ["scoped", "registered"], indirect=True)
 def test_rollback_after_item_insert_preserves_history_and_retry_key(workspace):
     path, goals, work, goal, _grant, run = workspace
     call = start_call(goals, run, goal)
@@ -345,6 +439,7 @@ def test_rollback_after_item_insert_preserves_history_and_retry_key(workspace):
     assert work.list_work_items(goal["id"]) == [item]
 
 
+@pytest.mark.parametrize("workspace", ["scoped", "registered"], indirect=True)
 def test_concurrent_identical_requests_commit_one_item(workspace):
     path, goals, work, goal, _grant, run = workspace
     calls = [start_call(goals, run, goal) for _ in range(2)]
@@ -443,6 +538,7 @@ def skill_source(key, revision=1):
 
 
 @pytest.mark.parametrize("brief", ["Write a report.", "Consider handoff if helpful."])
+@pytest.mark.parametrize("workspace", ["scoped", "registered"], indirect=True)
 def test_delegated_worker_discovers_current_catalog_and_chooses_skill(workspace, brief):
     path, goals, work, goal, _grant, run = workspace
     # The fix also covers already-saved delegations without any assigned skills.
@@ -515,6 +611,7 @@ def test_delegated_worker_discovers_current_catalog_and_chooses_skill(workspace,
             operation()
 
 
+@pytest.mark.parametrize("workspace", ["scoped", "registered"], indirect=True)
 def test_delegation_grant_and_committing_item_match_http_run_response(workspace):
     path, goals, work, goal, grant, run = workspace
     call = start_call(goals, run, goal)
@@ -528,9 +625,12 @@ def test_delegation_grant_and_committing_item_match_http_run_response(workspace)
         )
         assert advisory_response == goals.get_run(advisory["id"])
         assert advisory_response["delegation_grant_id"] is None
-        work.withdraw_delegation(grant["id"])
+        if grant:
+            work.withdraw_delegation(grant["id"])
+        else:
+            OperatorAPI(path).unregister_operator(item["operator_id"])
         assert http.get(f"/runs/{run['id']}").raise_for_status().json() == response
     assert response == saved
-    assert response["delegation_grant_id"] == grant["id"]
+    assert response["delegation_grant_id"] == run["delegation_grant_id"]
     assert response["calls"][0]["committed_work_item_id"] == item["id"]
     assert response["calls"][0]["outcome"] == "unfinished"
