@@ -10,6 +10,7 @@ dev = [
 members = ["packages/harness_api", "packages/harness_mcp", "packages/harness_operator"]
 
 [tool.pytest.ini_options]
+pythonpath = ["packages/harness_api/tests", "packages/harness_operator/tests"]
 markers = [
     "live: requires a signed-in Codex session and the real MCP server",
     "nomad: runs workloads on the development Nomad cluster",

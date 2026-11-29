@@ -181,6 +181,7 @@ for the FastAPI contracts and [identity and attribution](TERMINOLOGY.md#identity
 | `SkillAPI`, `read_skill_catalog` | Committed catalog import, exact revision reads and their provenance. |
 | `WorkAPI` | Immutable work items, delegated creation, attempts, scratch bindings, credential grants, worker calls and saved artifacts. |
 | `WorkAPI.grant_launch/withdraw_launch_grant/launch_attempt/get_attempt_launch` | Owner-managed launch authority, recorded-call admission with trusted `PreparedLaunch` inputs, and durable original outcome lookup. Replay never registers another job. [Launch walkthrough](docs/worker-handoff.md#launch-through-a-recorded-operator-session) |
+| `WorkAPI.get_goal_work/review_attempt_execution/read_work_artifact` | Discover original briefs and exact deliveries by goal, inspect one attempt and read saved UTF-8 content after cleanup. [Review walkthrough](docs/worker-handoff.md#review-a-saved-delivery-from-its-goal) |
 | `WorkAPI.bind_attempt_execution/inspect_attempt_execution` | Save an attempt's intended Nomad cluster/job before submission and inspect that destination after reopening the workspace. [Caller walkthrough](docs/worker-handoff.md#save-the-destination-before-submitting) |
 | `NomadWorkerAttempt`, `NomadWorkerRuntimeBinding`, `render_nomad_worker_job` | Pure worker job rendering from explicit selection and prepared bindings; no database, credential lookup or dispatch. [Inputs](docs/worker-handoff.md#render-a-nomad-worker-job) |
 | `NomadBackend.start_worker(attempt, runtime_binding)` | Submit the complete rendered worker job with the allocation guard; return the binding's job ID for `inspect`/`stop`. [Submission contract](docs/worker-handoff.md#submit-a-prepared-worker-job) |
@@ -208,6 +209,7 @@ attempt and exact grant.
 | Surface | Callable tools and authority |
 | --- | --- |
 | Operator reads | `list_goals`, `get_goal_tree`, `get_goal_progress`, `list_skills`, `read_skill` |
+| Recorded work review | `get_goal_work(goal_id)`, `inspect_attempt_execution(attempt_id)`, `read_work_artifact(artifact_id)`; owner-visible reads requiring a recorded run, available in advisory sessions without write grants. Audit identifies exact saved artifacts; review makes no domain writes. |
 | Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
 | Definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target |
 | Launch grants | `launch_attempt(attempt_id)`; recorded run, exact active attempt grant and current goal revision; trusted prepared inputs supplied at startup |

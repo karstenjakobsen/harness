@@ -157,3 +157,20 @@ fields survive interrupted delivery and scheduler collection; launch does not
 change a goal's lifecycle status. HTTP offers history reads for this audit, while
 launch admission is the public Python/recorded MCP operation described in the
 [worker guide](worker-handoff.md#launch-through-a-recorded-operator-session).
+
+Recorded work-review calls expose requested/resolved artifact IDs and attempt
+identities plus a nullable `work_read` result reference. Discovery references keep
+immutable briefs and exact attempt/artifact associations; execution references
+keep the observation made by that call; content references keep the exact saved
+artifact metadata, representation status, encoding and byte count without
+repeating the text. Later run reads retain those snapshots. Only a returned
+available content read establishes exposure of the artifact bytes. These fields
+appear consistently in public run reads, HTTP run responses and recorded MCP
+history. Review adds audit records without domain writes; HTTP adds no new work
+write or review-decision endpoint. See [reviewing a saved delivery](worker-handoff.md#review-a-saved-delivery-from-its-goal).
+
+
+Content-read finalization validates the actual UTF-8 payload against its saved
+artifact hash and byte count before omitting text from the audit reference.
+Changed/missing text or unreported content is rejected without rewriting history.
+Execution review timestamps are captured after the observation completes.

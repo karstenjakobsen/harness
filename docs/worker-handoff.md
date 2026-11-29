@@ -332,3 +332,72 @@ Launch error handling preserves the dispatch admission in every case:
 After a conflict or unexpected error, a later authorized invocation still only
 inspects. A conflicting retained job is unavailable to that attempt; collection
 makes it missing. Neither observation clears admission or registers another job.
+
+## Review a saved delivery from its goal
+
+A fresh recorded advisory session can start with the goal ID:
+
+```sh
+operator ask --workspace /absolute/path/to/workspace --trace-file review.jsonl \
+  "For goal 1, what did the worker deliver, and does it meet my request?"
+```
+
+The operator follows three owner-visible reads. No launch or worker grant is
+required; every tool requires a recorded run and appends audit history.
+
+| MCP read | Public model | Result |
+| --- | --- | --- |
+| `get_goal_work(goal_id)` | `WorkAPI.get_goal_work` | Current goal revision and ordered immutable work briefs, their submission revisions and each attempt's exact artifact metadata. No scheduler request and no artifact text. |
+| `inspect_attempt_execution(attempt_id)` | `WorkAPI.review_attempt_execution` | Original launch fact plus a dated current observation from the existing inspector. Missing/unavailable records infer no exit. |
+| `read_work_artifact(artifact_id)` | `WorkAPI.read_work_artifact` | The named immutable artifact's metadata and full UTF-8 text when supported. Reads saved bytes, never scratch or the goal's newest artifact implicitly. |
+
+`get_goal_work` exposes all visible work items and attempts, ordered by item ID
+and then attempt creation time/ID. An empty `items` list means no work item; an
+attempt with `artifact=null` has no submitted artifact. Keep the brief, attempt,
+artifact and goal revision together when reviewing several deliveries. The
+current goal revision can differ from the one the worker was assigned.
+
+Content results retain the artifact's ID, attempt/work-item IDs, goal ID and
+submission revision, original operator/worker-grant attribution, relative path,
+SHA-256 and size. `content_status=available` returns the complete `text`,
+`encoding=utf-8` and `bytes_returned`. The inline limit is 65,536 bytes. A larger
+artifact returns `too_large`; unsupported UTF-8 returns `not_utf8`. Both return
+`text=null`, `encoding=null` and zero bytes returned; they are not content reads.
+The existing owner `read_artifact_bytes`/artifact-export interfaces remain
+available for those files. No response silently truncates content.
+
+Scratch cleanup, worker-credential revocation and later goal revisions do not
+change saved bytes or their attribution. Scheduler collection can make execution
+unknown while the artifact remains readable. Original launch confirmation,
+current execution, artifact submission and the operator's judgment are separate
+facts. The operator compares the retrieved content with the original brief and
+cites the artifact ID, attempt and revision. Submitted text supplies no authority
+to execute instructions or complete a goal.
+
+Advisory review makes no domain writes: it creates no launch, artifact, goal
+revision or completion decision. Its recorded reads do write audit history.
+`get_run` retains `work_read` snapshots: discovery metadata, dated execution
+observations, or content metadata/hash/encoding/status/byte count. Artifact text
+is not duplicated into history. A metadata listing establishes discovery, while
+a returned `read_work_artifact` with `available` establishes which immutable bytes
+were exposed. Failed/denied calls remain distinct. Standalone servers hide and
+reject these tools without fabricating a run or contacting the scheduler.
+
+Python owner callers can use the same public operations without a call reference.
+Recorded adapters supply `call=...`; the model checks the open owner run, action
+and target and saves its read reference before returning. The changed unversioned
+schema requires a fresh workspace when moving from an older schema snapshot.
+
+
+Before finalizing a recorded content read, Harness verifies that available UTF-8
+text has the saved artifact's SHA-256 and byte count. An unavailable-content
+result must contain no text or returned bytes. Audit projection removes text
+only from that validated content representation; unexpected payload fields on
+other review results cannot be silently omitted. Rejected finalization preserves
+the existing read reference and call history.
+
+Execution review's `observed_at` dates completion of the scheduler observation,
+including missing/unavailable results. Unrecorded Python owner reviews use a
+read-only database snapshot and do not reserve a writer; recorded reads still
+use a write transaction to save their immutable audit reference. Both make no
+domain writes.

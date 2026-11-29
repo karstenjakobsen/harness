@@ -40,6 +40,7 @@ from .activity import (
     run_record,
     run_row,
     save_result_references,
+    work_read_reference,
 )
 from .evidence import (
     DateAssessment,
@@ -822,14 +823,22 @@ class GoalAPI(WorkspaceDatabase):
         target_run_id: int | None = None,
         target_skill_id: str | None = None,
         target_attempt_id: str | None = None,
+        target_artifact_id: int | None = None,
     ) -> CallReference:
         _validate_positive_integer(run_id, "Run ID")
         if tool not in get_args(HarnessTool.__value__):
             raise GoalValidationError("Unknown Harness tool.")
         if target_attempt_id is not None and (
-            tool != "launch_attempt" or not isinstance(target_attempt_id, str)
+            tool not in ("launch_attempt", "inspect_attempt_execution")
+            or not isinstance(target_attempt_id, str)
         ):
-            raise GoalValidationError("Only launch_attempt can request an attempt ID.")
+            raise GoalValidationError("Only attempt tools can request an attempt ID.")
+        if target_artifact_id is not None:
+            _validate_positive_integer(target_artifact_id, "Target artifact ID")
+            if tool != "read_work_artifact":
+                raise GoalValidationError(
+                    "Only read_work_artifact can request an artifact ID."
+                )
         if target_goal_id is not None:
             if tool in ("list_skills", "read_skill"):
                 raise GoalValidationError("Skill calls cannot have a goal target.")
@@ -857,10 +866,15 @@ class GoalAPI(WorkspaceDatabase):
             connection.execute(
                 """
                 INSERT INTO run_calls (
-                    run_id, sequence, tool, target_goal_id, target_revision, target_run_id, target_skill_id, target_attempt_id, resolved_attempt_id,
+                    run_id, sequence, tool, target_goal_id, target_revision, target_run_id, target_skill_id, target_attempt_id, target_artifact_id, resolved_artifact_id, resolved_attempt_id,
                     started_at, resolved_goal_id
                 ) VALUES (
-                    :run_id, :sequence, :tool, :target_goal_id, :target_revision, :target_run_id, :target_skill_id, :target_attempt_id,
+                    :run_id, :sequence, :tool, :target_goal_id, :target_revision, :target_run_id, :target_skill_id, :target_attempt_id, :target_artifact_id,
+                    (SELECT artifact.id FROM work_artifacts AS artifact
+                     JOIN work_items AS item ON item.id = artifact.work_item_id
+                     JOIN goals AS goal ON goal.id = item.goal_id
+                     WHERE artifact.id = :target_artifact_id AND item.owner_user_id = :owner
+                       AND goal.owner_user_id = :owner AND goal.deleted_at IS NULL),
                     (SELECT attempt.id FROM work_attempts AS attempt
                      JOIN work_items AS item ON item.id = attempt.work_item_id
                      JOIN goals AS goal ON goal.id = item.goal_id
@@ -875,6 +889,7 @@ class GoalAPI(WorkspaceDatabase):
                     "run_id": run_id,
                     "sequence": sequence,
                     "tool": tool,
+                    "target_artifact_id": target_artifact_id,
                     "target_attempt_id": target_attempt_id,
                     "target_goal_id": target_goal_id,
                     "target_revision": target_revision,
@@ -898,6 +913,7 @@ class GoalAPI(WorkspaceDatabase):
         returned_skills: list[SkillReference] | None = None,
         returned_work_item_id: int | None = None,
         returned_launch: dict | None = None,
+        returned_work_read: dict | None = None,
     ) -> None:
         result_count = sum(
             value is not None
@@ -907,6 +923,7 @@ class GoalAPI(WorkspaceDatabase):
                 returned_skills,
                 returned_work_item_id,
                 returned_launch,
+                returned_work_read,
             )
         )
         if outcome not in ("returned", "denied", "failed") or result_count != int(
@@ -923,13 +940,38 @@ class GoalAPI(WorkspaceDatabase):
                     "retrieved_event_id",
                     "work_item_id",
                     "launch_attempt_id",
+                    "work_read_result",
                 )
             ):
                 raise GoalValidationError(
                     "A call with a saved result cannot be recorded as denied."
                 )
             history_reference = None
-            if returned_launch is not None:
+            if returned_work_read is not None:
+                saved = connection.execute(
+                    "SELECT result FROM run_call_work_reads WHERE run_id = ? AND sequence = ?",
+                    (call["run_id"], call["sequence"]),
+                ).fetchone()
+                try:
+                    reference = work_read_reference(returned_work_read)
+                except (ValueError, TypeError, KeyError) as error:
+                    raise GoalValidationError(
+                        "The result must match the call's saved work read."
+                    ) from error
+                if (
+                    attempt["tool"]
+                    not in (
+                        "get_goal_work",
+                        "inspect_attempt_execution",
+                        "read_work_artifact",
+                    )
+                    or saved is None
+                    or json.loads(saved[0]) != reference
+                ):
+                    raise GoalValidationError(
+                        "The result must match the call's saved work read."
+                    )
+            elif returned_launch is not None:
                 saved = connection.execute(
                     "SELECT result FROM run_call_launches WHERE run_id = ? AND sequence = ?",
                     (call["run_id"], call["sequence"]),
@@ -1139,13 +1181,14 @@ class GoalAPI(WorkspaceDatabase):
             SELECT call.*, run.completion_grant_id, run.definition_grant_id, run.delegation_grant_id, run.launch_grant_id,
                    run.outcome AS run_outcome, link.kind AS revision_kind,
                    link.goal_id AS revision_goal_id, link.revision AS saved_revision,
-                   work.work_item_id, work.kind AS work_item_kind, launch.attempt_id AS launch_attempt_id
+                   work.work_item_id, work.kind AS work_item_kind, launch.attempt_id AS launch_attempt_id, review.result AS work_read_result
             FROM run_calls AS call JOIN operator_runs AS run ON run.id = call.run_id
             LEFT JOIN run_call_revisions AS link
                 ON link.run_id = call.run_id AND link.sequence = call.sequence
             LEFT JOIN run_call_work_items AS work
                 ON work.run_id = call.run_id AND work.sequence = call.sequence
             LEFT JOIN run_call_launches AS launch ON launch.run_id = call.run_id AND launch.sequence = call.sequence
+            LEFT JOIN run_call_work_reads AS review ON review.run_id = call.run_id AND review.sequence = call.sequence
             WHERE run.owner_user_id = :owner AND call.run_id = :run_id
                 AND call.sequence = :sequence AND call.outcome = 'unfinished'
             """,

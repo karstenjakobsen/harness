@@ -3,7 +3,10 @@
 import json
 import sqlite3
 from collections import defaultdict
-from typing import Literal, NotRequired, TypedDict
+from collections.abc import Mapping
+from dataclasses import asdict
+from hashlib import sha256
+from typing import Any, Literal, NotRequired, TypedDict
 
 from . import GoalStatus
 
@@ -21,6 +24,9 @@ type HarnessTool = Literal[
     "revise_goal",
     "delegate_work",
     "launch_attempt",
+    "get_goal_work",
+    "inspect_attempt_execution",
+    "read_work_artifact",
 ]
 type DefinitionAction = Literal["create_goal", "create_subgoal", "revise_goal"]
 type RunOutcome = Literal["unfinished", "succeeded", "failed"]
@@ -79,6 +85,9 @@ class CallReadReference(CallReference):
     retrieved_revision: RevisionReference | None
     committed_work_item_id: NotRequired[int | None]
     retrieved_work_item_id: NotRequired[int | None]
+    work_read: NotRequired[dict | None]
+    target_artifact_id: NotRequired[int | None]
+    resolved_artifact_id: NotRequired[int | None]
     launch: NotRequired[dict | None]
     target_attempt_id: NotRequired[str | None]
     resolved_attempt_id: NotRequired[str | None]
@@ -184,10 +193,46 @@ def run_read_reference(run: OperatorRun) -> RunReadReference:
     )
 
 
+def work_read_reference(result: Mapping[str, Any]) -> dict:
+    """Immutable artifact identity proves which bytes were exposed without duplicating them."""
+    reference = dict(result)
+    if "content_status" in reference:
+        # Verify content before discarding it from the audit projection. Metadata
+        # alone cannot prove that the transport exposed those immutable bytes.
+        if reference["content_status"] == "available":
+            text = reference.get("text")
+            if not isinstance(text, str) or reference.get("encoding") != "utf-8":
+                raise ValueError(
+                    "The content representation does not match the artifact."
+                )
+            content = text.encode("utf-8")
+            artifact = reference["artifact"]
+            if (
+                len(content) != reference["bytes_returned"]
+                or len(content) != artifact["size_bytes"]
+                or sha256(content).hexdigest() != artifact["sha256"]
+            ):
+                raise ValueError("The returned content does not match the artifact.")
+        elif reference["content_status"] in ("too_large", "not_utf8"):
+            if (
+                reference.get("text") is not None
+                or reference.get("encoding") is not None
+                or reference.get("bytes_returned") != 0
+            ):
+                raise ValueError("Unavailable content must expose no bytes.")
+        else:
+            raise ValueError("Unknown artifact content representation.")
+        reference.pop("text", None)
+    return json.loads(json.dumps(reference, default=asdict))
+
+
 def work_result_reference(call: CallReadReference) -> dict:
     return {
         key: call[key]
         for key in (
+            "work_read",
+            "target_artifact_id",
+            "resolved_artifact_id",
             "committed_work_item_id",
             "retrieved_work_item_id",
             "launch",
@@ -330,6 +375,20 @@ def run_calls(
                 if row["tool"] == "launch_attempt"
                 else {}
             ),
+            **(
+                {
+                    "work_read": json.loads(row["work_read_result"])
+                    if row["work_read_result"]
+                    else None,
+                    "target_artifact_id": row["target_artifact_id"],
+                    "resolved_artifact_id": row["resolved_artifact_id"],
+                    "target_attempt_id": row["target_attempt_id"],
+                    "resolved_attempt_id": row["resolved_attempt_key"],
+                }
+                if row["tool"]
+                in ("get_goal_work", "inspect_attempt_execution", "read_work_artifact")
+                else {}
+            ),
             target_goal_id=row["target_goal_id"],
             target_revision=row["target_revision"],
             target_run_id=row["target_run_id"],
@@ -365,7 +424,15 @@ def run_calls(
             if row["outcome"] == "returned"
             and row["returned_history"] is None
             and row["tool"]
-            not in ("list_skills", "read_skill", "delegate_work", "launch_attempt")
+            not in (
+                "list_skills",
+                "read_skill",
+                "delegate_work",
+                "launch_attempt",
+                "get_goal_work",
+                "inspect_attempt_execution",
+                "read_work_artifact",
+            )
             else None,
             returned_history=json.loads(row["returned_history"])
             if row["returned_history"] is not None
@@ -379,7 +446,7 @@ def run_calls(
                    original.run_id AS origin_run, original.sequence AS origin_sequence, original.outcome AS launch_outcome,
                    original.grant_id AS origin_grant, original.admitted_at,
                    original.finalized_at AS launch_finalized, origin_grant.operator_id AS launch_operator,
-                   execution.nomad_address AS launch_address, execution.job_key AS launch_job
+                   execution.nomad_address AS launch_address, execution.job_key AS launch_job, review.result AS work_read_result
             FROM run_calls AS call LEFT JOIN run_call_revisions AS link USING (run_id, sequence)
             LEFT JOIN run_call_work_items AS work USING (run_id, sequence)
             JOIN operator_runs AS run ON run.id = call.run_id
@@ -388,6 +455,7 @@ def run_calls(
             LEFT JOIN attempt_launches AS original ON original.attempt_id = launched.attempt_id
             LEFT JOIN attempt_launch_grants AS origin_grant ON origin_grant.id = original.grant_id
             LEFT JOIN work_attempt_executions AS execution ON execution.attempt_id = original.attempt_id
+            LEFT JOIN run_call_work_reads AS review USING (run_id, sequence)
             WHERE call.run_id = ? AND call.sequence IS NOT ? ORDER BY call.sequence
             """,
             (run_id, exclude_sequence),
@@ -405,6 +473,12 @@ def related_calls(
         """
         WITH related(run_id, sequence) AS (
             SELECT run_id, sequence FROM run_calls WHERE resolved_goal_id = :goal_id
+            UNION
+            SELECT run_id, sequence FROM run_call_work_reads WHERE goal_id = :goal_id
+            UNION
+            SELECT call.run_id, call.sequence FROM run_calls AS call
+            JOIN work_artifacts AS artifact ON artifact.id = call.resolved_artifact_id
+            JOIN work_items AS item ON item.id = artifact.work_item_id WHERE item.goal_id = :goal_id
             UNION
             SELECT call.run_id, call.sequence FROM run_calls AS call
             JOIN work_attempts AS attempt ON attempt.id = call.resolved_attempt_id
@@ -440,7 +514,11 @@ def related_calls(
             relationship = "revision_target"
         elif tool == "list_goals":
             relationship = "listed"
-        elif tool == "launch_attempt" or row["target_goal_id"] == goal_id:
+        elif (
+            tool
+            in ("launch_attempt", "inspect_attempt_execution", "read_work_artifact")
+            or row["target_goal_id"] == goal_id
+        ):
             relationship = "requested"
         else:
             relationship = "descendant"

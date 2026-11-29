@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 from http.client import HTTPException
 from pathlib import Path, PurePosixPath
-from typing import Literal, NotRequired, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypedDict, cast
 from urllib.error import HTTPError
 
 from ..database import (
@@ -28,6 +28,7 @@ from ..nomad_identity import nomad_job_path, normalize_nomad_address
 from .activity import (
     CallReference,
     SkillReference,
+    work_read_reference,
 )
 from .goals import Goal, GoalAPI
 from .launch import (
@@ -42,6 +43,7 @@ from .skills import SkillRevision, SkillSummary, is_skill_id
 from .work_delegation import WorkDelegationGrant, active_delegation_grant
 
 MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
+MAX_INLINE_ARTIFACT_BYTES = 64 * 1024
 
 # A delegated worker chooses from the owner's current catalog. Explicit owner
 # assignments retain their pinned revisions, including historical revisions.
@@ -131,6 +133,45 @@ class WorkArtifact(TypedDict):
     size_bytes: int
     base_sha: str | None
     created_at: str
+
+
+class WorkReviewAttempt(TypedDict):
+    id: str
+    work_item_id: int
+    created_at: str
+    artifact: WorkArtifact | None
+
+
+class WorkReviewItem(TypedDict):
+    id: int
+    goal_id: int
+    goal_revision: int
+    operator_id: int
+    brief: str
+    skills: list[SkillReference]
+    created_at: str
+    attempts: list[WorkReviewAttempt]
+
+
+class GoalWork(TypedDict):
+    goal_id: int
+    current_revision: int
+    items: list[WorkReviewItem]
+
+
+class WorkArtifactContent(TypedDict):
+    artifact: WorkArtifact
+    content_status: Literal["available", "too_large", "not_utf8"]
+    encoding: Literal["utf-8"] | None
+    text: str | None
+    bytes_returned: int
+
+
+class WorkExecutionReview(TypedDict):
+    attempt_id: str
+    observed_at: str
+    launch: AttemptLaunch | None
+    inspection: AttemptExecutionInspection
 
 
 class WorkBrief(TypedDict):
@@ -348,6 +389,166 @@ class WorkAPI(WorkspaceDatabase):
     ) -> None:
         super().__init__(path)
         self._launch_configuration = deepcopy(dict(launch_configuration or {}))
+
+    @contextmanager
+    def _review_transaction(
+        self, call: CallReference | None
+    ) -> Generator[sqlite3.Connection]:
+        """Only recorded reads reserve a writer for their immutable audit reference."""
+        if call is not None:
+            with self._write() as db:
+                yield db
+        else:
+            with self._connection("ro") as db:
+                db.execute("BEGIN")
+                yield db
+
+    @staticmethod
+    def _review_call(
+        db: sqlite3.Connection, call: CallReference | None, tool: str, target: int | str
+    ) -> None:
+        if call is None:
+            return
+        context = GoalAPI._open_tool_call(db, call)
+        field = {
+            "get_goal_work": "target_goal_id",
+            "inspect_attempt_execution": "target_attempt_id",
+            "read_work_artifact": "target_artifact_id",
+        }[tool]
+        if (
+            context["run_outcome"] != "unfinished"
+            or context["tool"] != tool
+            or context[field] != target
+        ):
+            raise WorkAuthorizationError(
+                "The recorded review call does not match this action and target."
+            )
+
+    @staticmethod
+    def _save_review(
+        db: sqlite3.Connection,
+        call: CallReference | None,
+        goal_id: int,
+        result: Mapping[str, Any],
+    ) -> None:
+        if call is None:
+            return
+        value = json.dumps(work_read_reference(result), sort_keys=True)
+        previous = db.execute(
+            "SELECT result FROM run_call_work_reads WHERE run_id = ? AND sequence = ?",
+            (call["run_id"], call["sequence"]),
+        ).fetchone()
+        if previous is not None:
+            raise WorkConflictError(
+                "A recorded read already exposed its result; use a new invocation."
+            )
+        db.execute(
+            "INSERT INTO run_call_work_reads(run_id,sequence,goal_id,result) VALUES (?,?,?,?)",
+            (call["run_id"], call["sequence"], goal_id, value),
+        )
+
+    def get_goal_work(
+        self, goal_id: int, *, call: CallReference | None = None
+    ) -> GoalWork:
+        """Discover immutable briefs and exact attempt/artifact identities, without scheduler I/O."""
+        with self._review_transaction(call) as db:
+            self._review_call(db, call, "get_goal_work", goal_id)
+            self._owner_goal(db, goal_id)
+            revision = db.execute(
+                "SELECT max(revision) FROM goal_revisions WHERE goal_id = ?", (goal_id,)
+            ).fetchone()[0]
+            items = []
+            for row in db.execute(
+                "SELECT id FROM work_items WHERE goal_id = ? AND owner_user_id = ? ORDER BY id",
+                (goal_id, ADMIN_USER_ID),
+            ):
+                item = self._item(db, row["id"])
+                attempts = []
+                for attempt in db.execute(
+                    "SELECT attempt_key FROM work_attempts WHERE work_item_id = ? ORDER BY created_at,id",
+                    (item["id"],),
+                ):
+                    record = self._attempt(db, attempt["attempt_key"])
+                    attempts.append(
+                        WorkReviewAttempt(
+                            id=record["id"],
+                            work_item_id=item["id"],
+                            created_at=record["created_at"],
+                            artifact=self._artifact(db, record["artifact_id"])
+                            if record["artifact_id"] is not None
+                            else None,
+                        )
+                    )
+                items.append(
+                    WorkReviewItem(
+                        id=item["id"],
+                        goal_id=item["goal_id"],
+                        goal_revision=item["goal_revision"],
+                        operator_id=item["operator_id"],
+                        brief=item["brief"],
+                        skills=item["skills"],
+                        created_at=item["created_at"],
+                        attempts=attempts,
+                    )
+                )
+            result = GoalWork(goal_id=goal_id, current_revision=revision, items=items)
+            self._save_review(db, call, goal_id, result)
+            return result
+
+    def read_work_artifact(
+        self, artifact_id: int, *, call: CallReference | None = None
+    ) -> WorkArtifactContent:
+        """Read immutable saved UTF-8 content; never reopen worker scratch or silently truncate."""
+        with self._review_transaction(call) as db:
+            self._review_call(db, call, "read_work_artifact", artifact_id)
+            artifact = self._artifact(db, artifact_id)
+            text = None
+            status = "too_large"
+            if artifact["size_bytes"] <= MAX_INLINE_ARTIFACT_BYTES:
+                content = bytes(
+                    db.execute(
+                        "SELECT content FROM work_artifacts WHERE id = ?",
+                        (artifact_id,),
+                    ).fetchone()[0]
+                )
+                try:
+                    text = content.decode("utf-8")
+                except UnicodeDecodeError:
+                    status = "not_utf8"
+                else:
+                    status = "available"
+            result = WorkArtifactContent(
+                artifact=artifact,
+                content_status=status,
+                encoding="utf-8" if text is not None else None,
+                text=text,
+                bytes_returned=artifact["size_bytes"] if text is not None else 0,
+            )
+            self._save_review(db, call, artifact["goal_id"], result)
+            return result
+
+    def review_attempt_execution(
+        self, attempt_id: str, *, call: CallReference | None = None
+    ) -> WorkExecutionReview:
+        """Observe the exact owner-visible attempt; audit the observation separately from launch."""
+        with self._connection("ro") as db:
+            db.execute("BEGIN")
+            self._review_call(db, call, "inspect_attempt_execution", attempt_id)
+            attempt = self._attempt(db, attempt_id)
+            item = self._item(db, attempt["work_item_id"])
+        launch = self.get_attempt_launch(attempt_id)
+        inspection = self.inspect_attempt_execution(attempt_id)
+        result = WorkExecutionReview(
+            attempt_id=attempt_id,
+            observed_at=utc_timestamp(),
+            launch=launch,
+            inspection=inspection,
+        )
+        with self._review_transaction(call) as db:
+            self._review_call(db, call, "inspect_attempt_execution", attempt_id)
+            self._item(db, item["id"])
+            self._save_review(db, call, item["goal_id"], result)
+        return result
 
     def grant_launch(self, attempt_id: str, operator_id: int) -> LaunchGrant:
         with self._write() as db:

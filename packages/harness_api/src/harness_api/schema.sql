@@ -165,11 +165,13 @@ CREATE TABLE run_calls (
     sequence INTEGER NOT NULL CHECK (sequence > 0),
     tool TEXT NOT NULL CHECK (tool IN (
         'list_goals', 'get_goal_tree', 'get_goal_progress', 'complete_goal', 'create_goal', 'create_subgoal', 'revise_goal',
-        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'launch_attempt'
+        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'launch_attempt', 'get_goal_work', 'inspect_attempt_execution', 'read_work_artifact'
     )),
     -- Requested IDs can be invalid or belong to a different owner.
+    target_artifact_id INTEGER CHECK (target_artifact_id IS NULL OR (target_artifact_id > 0 AND tool = 'read_work_artifact')),
+    resolved_artifact_id INTEGER REFERENCES work_artifacts(id),
     resolved_attempt_id INTEGER REFERENCES work_attempts(id),
-    target_attempt_id TEXT CHECK (target_attempt_id IS NULL OR tool = 'launch_attempt'),
+    target_attempt_id TEXT CHECK (target_attempt_id IS NULL OR tool IN ('launch_attempt','inspect_attempt_execution')),
     target_goal_id INTEGER CHECK (target_goal_id > 0),
     target_skill_id TEXT CHECK (target_skill_id IS NULL OR tool = 'read_skill'),
     target_revision INTEGER CHECK (target_revision > 0),
@@ -468,3 +470,16 @@ CREATE TRIGGER immutable_launch_call BEFORE UPDATE ON run_call_launches
 WHEN OLD.result IS NOT NULL OR OLD.run_id != NEW.run_id OR OLD.sequence != NEW.sequence
  OR OLD.attempt_id != NEW.attempt_id OR OLD.grant_id != NEW.grant_id
 BEGIN SELECT RAISE(ABORT, 'Launch call results are immutable'); END;
+
+CREATE TABLE run_call_work_reads (
+    run_id INTEGER NOT NULL,
+    sequence INTEGER NOT NULL,
+    goal_id INTEGER NOT NULL REFERENCES goals(id),
+    result TEXT NOT NULL CHECK (json_type(result) = 'object'),
+    PRIMARY KEY (run_id, sequence),
+    FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER immutable_work_read BEFORE UPDATE ON run_call_work_reads
+BEGIN SELECT RAISE(ABORT, 'Work read references are immutable'); END;
+CREATE TRIGGER retain_work_read BEFORE DELETE ON run_call_work_reads
+BEGIN SELECT RAISE(ABORT, 'Work read references are retained'); END;

@@ -43,6 +43,8 @@ def test_generated_keys_and_integer_foreign_keys(tmp_path):
                 keys.remove("target_skill_id")
                 assert types["target_attempt_id"] == "TEXT"
                 keys.remove("target_attempt_id")
+                assert types["target_artifact_id"] == "INTEGER"
+                keys.remove("target_artifact_id")
             assert keys <= {fk[3] for fk in foreign_keys}
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("DELETE FROM users WHERE id = 1")
