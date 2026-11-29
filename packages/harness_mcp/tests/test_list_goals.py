@@ -5,6 +5,7 @@ import sys
 from contextlib import asynccontextmanager, closing
 from datetime import timedelta
 from hashlib import sha256
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,6 +24,8 @@ from harness_api import (
 )
 from harness_api.app import create_app
 from harness_mcp.server import create_server
+
+REPOSITORY = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture
@@ -1138,3 +1141,204 @@ async def test_subgoal_discovery_tracks_withdrawal_and_regrant(tmp_path):
         rejected = await session.call_tool("create_subgoal", request)
         assert rejected.isError and "finished" in rejected.content[0].text
     assert len(api.get_run(fresh)["calls"]) == 1
+
+
+def import_shipped_skill(api, shipped, repo):
+    """Import one shipped skill's exact files through the real Git catalog reader."""
+    (repo / "skills" / shipped.name).mkdir(parents=True)
+    for name in ("operator.yaml", "SKILL.md"):
+        shutil.copyfile(shipped / name, repo / "skills" / shipped.name / name)
+    identity = ["-c", "user.name=Test", "-c", "user.email=test@example.org"]
+    for args in (
+        ("init", "-q"),
+        ("add", "-A"),
+        (*identity, "-c", "commit.gpgsign=false", "commit", "-qm", "Skill"),
+    ):
+        subprocess.run(["git", "-C", str(repo), *args], check=True)
+    api.skills.import_catalog(read_skill_catalog(repo))
+
+
+def _write_tools(tools):
+    return sorted(t.name for t in tools.tools if not t.annotations.readOnlyHint)
+
+
+@pytest.mark.anyio
+async def test_planning_session_saves_root_and_child_and_fresh_run_reads_tree(
+    tmp_path,
+):
+    path = tmp_path / DATABASE_PATH
+    api = GoalAPI(path)
+    operator = OperatorAPI(path).register_operator("planner")
+    root_args = {
+        "title": "Build a small tool",
+        "retry_key": "root",
+        "success_criteria": "The owner can run it.",
+    }
+
+    def child_args(parent, revision=1, key="child"):
+        return {
+            "parent_goal_id": parent,
+            "expected_parent_revision": revision,
+            "retry_key": key,
+            "title": "Write the entry point",
+            "success_criteria": "The file exists.",
+        }
+
+    # Baseline: a plain create_goal grant saves the root but cannot add a child.
+    top = api.grant_definition("create_goal", operator["id"])
+    top_run = api.start_run(definition_grant_id=top["id"])["id"]
+    async with workspace_client(
+        tmp_path, "--run-id", str(top_run), "--definition-grant", str(top["id"])
+    ) as session:
+        assert _write_tools(await session.list_tools()) == ["create_goal"]
+        old_root = (await session.call_tool("create_goal", root_args)).structuredContent
+        denied = await session.call_tool(
+            "create_subgoal", child_args(old_root["goal_id"])
+        )
+        assert denied.isError
+    _, old_denial = api.get_run(top_run)["calls"]
+    assert old_denial["outcome"] == "denied"
+    assert old_denial["committed_revision"] is old_denial["retrieved_revision"] is None
+
+    # Advisory sessions discover no writes and are denied on direct invocation.
+    advisory = api.start_run()["id"]
+    async with workspace_client(tmp_path, "--run-id", str(advisory)) as session:
+        assert _write_tools(await session.list_tools()) == []
+        assert (await session.call_tool("create_goal", root_args)).isError
+        assert (
+            await session.call_tool("create_subgoal", child_args(old_root["goal_id"]))
+        ).isError
+
+    shipped = REPOSITORY / "skills/goal-planning"
+    import_shipped_skill(api, shipped, tmp_path / "checkout")
+    manifest = (shipped / "operator.yaml").read_bytes()
+    markdown = (shipped / "SKILL.md").read_bytes()
+    skill = {"id": "goal-planning", "revision": 1}
+
+    grant = api.grant_definition("plan_goals", operator["id"])
+    run = api.start_run(definition_grant_id=grant["id"])["id"]
+    async with workspace_client(
+        tmp_path, "--run-id", str(run), "--definition-grant", str(grant["id"])
+    ) as session:
+        listed = (await session.call_tool("list_skills", {})).structuredContent
+        assert [(s["id"], s["revision"]) for s in listed["skills"]] == [
+            ("goal-planning", 1)
+        ]
+        read_skill = (await session.call_tool("read_skill", skill)).structuredContent
+        assert read_skill["instructions"].encode() == markdown
+        assert read_skill["manifest"].encode() == manifest
+        assert read_skill["source_path"] == "skills/goal-planning"
+        assert (
+            read_skill["content_hash"]
+            == sha256(
+                len(manifest).to_bytes(8, "big") + manifest + markdown
+            ).hexdigest()
+        )
+        for tool in ("list_goals", "get_goal_tree", "create_goal", "create_subgoal"):
+            assert tool in read_skill["instructions"]
+        tools = await session.list_tools()
+        assert _write_tools(tools) == ["create_goal", "create_subgoal"]
+        assert all(
+            t.inputSchema["additionalProperties"] is False
+            for t in tools.tools
+            if not t.annotations.readOnlyHint
+        )
+        assert (
+            await session.call_tool(
+                "revise_goal", {"goal_id": old_root["goal_id"], "expected_revision": 1}
+            )
+        ).isError
+        assert (
+            await session.call_tool("create_subgoal", child_args(old_root["goal_id"]))
+        ).isError
+        root = (await session.call_tool("create_goal", root_args)).structuredContent
+        child = await session.call_tool("create_subgoal", child_args(root["goal_id"]))
+        assert not child.isError, child.content
+        child = child.structuredContent
+        assert child["status"] == "draft" and child["revision"] == 1
+        retry = await session.call_tool("create_subgoal", child_args(root["goal_id"]))
+        assert retry.structuredContent == child
+    (
+        listing,
+        skill_read,
+        revise_denial,
+        foreign_denial,
+        root_call,
+        child_call,
+        retry_call,
+    ) = api.get_run(run)["calls"]
+    assert listing["outcome"] == skill_read["outcome"] == "returned"
+    assert listing["returned_skills"] == [skill]
+    assert skill_read["returned_skills"] == [skill]
+    assert (skill_read["target_skill_id"], skill_read["target_revision"]) == (
+        "goal-planning",
+        1,
+    )
+    with TestClient(create_app(path)) as http:
+        reads = http.get("/skills/goal-planning/revisions/1/reads").raise_for_status()
+        assert reads.json() == [{"run_id": run, "sequence": skill_read["sequence"]}]
+    for denial in (revise_denial, foreign_denial):
+        assert denial["outcome"] == "denied"
+        assert denial["committed_revision"] is denial["retrieved_revision"] is None
+    assert root_call["committed_revision"] == {
+        "goal_id": root["goal_id"],
+        "revision": 1,
+    }
+    assert (child_call["target_goal_id"], child_call["target_revision"]) == (
+        root["goal_id"],
+        1,
+    )
+    assert (
+        child_call["committed_revision"]
+        == retry_call["retrieved_revision"]
+        == {
+            "goal_id": child["goal_id"],
+            "revision": 1,
+        }
+    )
+    api.finish_run(run, "succeeded")
+
+    fresh = api.start_run()["id"]
+    async with workspace_client(tmp_path, "--run-id", str(fresh)) as session:
+        tree = await session.call_tool("get_goal_tree", {"goal_id": root["goal_id"]})
+    goals = {g["id"]: g for g in tree.structuredContent["goals"]}
+    assert goals.keys() == {root["goal_id"], child["goal_id"]}
+    assert goals[root["goal_id"]]["parent_goal_id"] is None
+    assert goals[child["goal_id"]]["parent_goal_id"] == root["goal_id"]
+    assert goals[root["goal_id"]]["revision"] == root["revision"]
+    assert goals[child["goal_id"]]["revision"] == child["revision"]
+    (read,) = api.get_run(fresh)["calls"]
+    assert read["outcome"] == "returned"
+    assert {g["goal_id"] for g in read["returned_goals"]} == goals.keys()
+
+
+@pytest.mark.anyio
+async def test_planning_discovery_tracks_withdrawal(tmp_path):
+    path = tmp_path / DATABASE_PATH
+    api = GoalAPI(path)
+    operator = OperatorAPI(path).register_operator("planner")
+    grant = api.grant_definition("plan_goals", operator["id"])
+    run = api.start_run(definition_grant_id=grant["id"])["id"]
+    async with workspace_client(
+        tmp_path, "--run-id", str(run), "--definition-grant", str(grant["id"])
+    ) as session:
+        root = await session.call_tool(
+            "create_goal",
+            {"title": "Plan", "retry_key": "root", "success_criteria": "Done"},
+        )
+        api.withdraw_definition_grant(grant["id"])
+        assert _write_tools(await session.list_tools()) == []
+        child = await session.call_tool(
+            "create_subgoal",
+            {
+                "parent_goal_id": root.structuredContent["goal_id"],
+                "expected_parent_revision": 1,
+                "retry_key": "child",
+                "title": "Step",
+                "success_criteria": "Done",
+            },
+        )
+        assert child.isError
+    assert len(api.list_goals()) == 1
+    _, denied = api.get_run(run)["calls"]
+    assert denied["outcome"] == "denied" and denied["committed_revision"] is None

@@ -19,6 +19,7 @@ from pydantic import Field, ValidationError
 
 from harness_api import (
     DATABASE_PATH,
+    DEFINITION_ACTION_TOOLS,
     AssessmentType,
     CallReference,
     DecisionReference,
@@ -258,13 +259,20 @@ class HarnessServer(FastMCP):
 
     async def list_tools(self) -> list[Tool]:
         tools = []
+        action = (
+            self._api.get_run_write_action(self._run_id)
+            if self._run_id is not None
+            else None
+        )
+        authorized: tuple[str, ...] = ()
+        if action in DEFINITION_ACTION_TOOLS:
+            authorized = DEFINITION_ACTION_TOOLS[action]
+        elif action is not None:
+            authorized = (action,)
         for tool in await super().list_tools():
             if tool.name in WORK_READ_TOOLS and self._run_id is None:
                 continue
-            if tool.name in WRITE_TOOLS and (
-                self._run_id is None
-                or self._api.get_run_write_action(self._run_id) != tool.name
-            ):
+            if tool.name in WRITE_TOOLS and tool.name not in authorized:
                 continue
             if tool.name in RUN_REQUIRED_TOOLS:
                 tool.inputSchema["additionalProperties"] = False
@@ -494,7 +502,8 @@ def create_server(
 
     if definition_grant_id is not None:
         definition_grant = api.get_definition_grant(definition_grant_id)
-        if definition_grant["action"] == "create_goal":
+        granted_tools = DEFINITION_ACTION_TOOLS[definition_grant["action"]]
+        if "create_goal" in granted_tools:
 
             @server.tool(
                 annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True)
@@ -522,7 +531,7 @@ def create_server(
                     **_definition_fields(invocation, locals()),
                 )
 
-        elif definition_grant["action"] == "create_subgoal":
+        if "create_subgoal" in granted_tools:
 
             @server.tool(
                 annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True)
@@ -541,7 +550,7 @@ def create_server(
                 target_distinct_dates: PositiveInteger | None = None,
                 window_start: str | None = None,
             ) -> DelegatedGoalResult:
-                """Save one draft child under the granted parent. Reuse the key for an identical retry."""
+                """Save one draft child under a parent this grant covers. Reuse the key for an identical retry."""
                 invocation = server.audited_invocation()
                 return api.create_delegated_subgoal(
                     parent_goal_id,
@@ -552,7 +561,7 @@ def create_server(
                     **_definition_fields(invocation, locals()),
                 )
 
-        elif definition_grant["action"] == "revise_goal":
+        if "revise_goal" in granted_tools:
 
             @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
             def revise_goal(

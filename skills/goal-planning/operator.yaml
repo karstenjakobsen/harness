@@ -1,0 +1,6 @@
+kind: skill
+id: goal-planning
+revision: 1
+name: Goal planning
+description: Save a requested outcome as a goal and decide whether it needs draft subgoals, using the planning tools your grant exposes.
+author: Harness

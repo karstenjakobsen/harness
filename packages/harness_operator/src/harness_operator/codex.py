@@ -11,6 +11,7 @@ from pydantic import ConfigDict, TypeAdapter, with_config
 
 from harness_api import (
     DATABASE_PATH,
+    DEFINITION_ACTION_TOOLS,
     DefinitionGrant,
     GoalAPI,
     GoalDefinition,
@@ -87,6 +88,13 @@ inputs. On conflict, inspect the tree and its history before continuing.
 Report which children were saved and how the owner can verify each one.
 """
 
+PLANNING_INSTRUCTIONS = """\
+The owner delegated planning in this workspace for this session. You may save
+top-level goals with create_goal and draft children with create_subgoal under
+goals this grant saved. Discover relevant planning guidance with list_skills
+before you save, and decide yourself whether the request needs subgoals.
+"""
+
 REVISION_INSTRUCTIONS = """\
 The owner delegated revision of goal ID {goal_id} for this session. When the
 owner asks you to save a change, read that goal with get_goal_tree, then call
@@ -153,13 +161,13 @@ def _run_codex(
         launch_grant_id=launch_grant_id,
         launch_config=launch_config,
     )
-    write_tool = None
+    write_tools: tuple[str, ...] = ()
     if launch_grant_id is not None:
-        write_tool = "launch_attempt"
+        write_tools = ("launch_attempt",)
     elif completion_grant_id is not None:
-        write_tool = "complete_goal"
+        write_tools = ("complete_goal",)
     elif definition_grant is not None:
-        write_tool = definition_grant["action"]
+        write_tools = DEFINITION_ACTION_TOOLS[definition_grant["action"]]
     command = [
         "codex",
         "--ask-for-approval",
@@ -179,7 +187,7 @@ def _run_codex(
         "--ephemeral",
         "--skip-git-repo-check",
     ]
-    if write_tool is not None:
+    for write_tool in write_tools:
         command.extend(
             [
                 "-c",
@@ -226,6 +234,7 @@ def ask_codex(
             "create_goal": CREATE_INSTRUCTIONS,
             "create_subgoal": SUBGOAL_INSTRUCTIONS,
             "revise_goal": REVISION_INSTRUCTIONS,
+            "plan_goals": PLANNING_INSTRUCTIONS,
         }[grant["action"]].format(goal_id=grant["goal_id"])
     elif launch_grant_id is not None:
         instructions = LAUNCH_INSTRUCTIONS

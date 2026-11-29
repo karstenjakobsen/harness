@@ -28,7 +28,17 @@ type HarnessTool = Literal[
     "inspect_attempt_execution",
     "read_work_artifact",
 ]
-type DefinitionAction = Literal["create_goal", "create_subgoal", "revise_goal"]
+type DefinitionAction = Literal[
+    "create_goal", "create_subgoal", "revise_goal", "plan_goals"
+]
+# MCP write tools each definition action authorizes. A planning grant covers
+# top-level creation and children of goals saved under that same grant.
+DEFINITION_ACTION_TOOLS: dict[DefinitionAction, tuple[HarnessTool, ...]] = {
+    "create_goal": ("create_goal",),
+    "create_subgoal": ("create_subgoal",),
+    "revise_goal": ("revise_goal",),
+    "plan_goals": ("create_goal", "create_subgoal"),
+}
 type RunOutcome = Literal["unfinished", "succeeded", "failed"]
 type CallOutcome = Literal["unfinished", "returned", "denied", "failed"]
 type CallRelationship = Literal[

@@ -14,7 +14,7 @@ Add `--help` to any command or group to see its options.
 | `operator ask [--trace-file PATH] [MESSAGE]` | Opens an advisory session and prints its reply. The optional flag saves the Codex event stream, including MCP calls, to a new file. |
 | `operator ask --completion-grant GRANT_ID [--trace-file PATH] [MESSAGE]` | Opens a session that can complete the specific subgoal covered by the active grant. |
 | `operator ask --workspace PATH --launch-grant GRANT_ID --launch-config PATH [MESSAGE]` | Opens a recorded session that may launch the single prepared attempt covered by that exact grant and owner runtime configuration. |
-| `operator ask --definition-grant GRANT_ID [--trace-file PATH] [MESSAGE]` | Opens a session that can create top-level goals, create draft children under one parent, or revise one goal, according to its grant. |
+| `operator ask --definition-grant GRANT_ID [--trace-file PATH] [MESSAGE]` | Opens a session that can create top-level goals, create draft children under one parent, plan a goal tree, or revise one goal, according to its grant. |
 
 Today, `operator ask` can read goals with `list_goals`, `get_goal_tree` and
 `get_goal_progress`. Advisory and delegated sessions can inspect goal timelines
@@ -45,6 +45,9 @@ bound grant’s current authority. The model rechecks it inside every write tran
 - `create_subgoal` takes a parent ID, expected parent revision, retry key, title
   and success criteria. Each new key can save one direct draft child.
 - `revise_goal` takes the current `expected_revision` of the granted goal.
+- A planning grant exposes both `create_goal` and `create_subgoal`. Its
+  `create_subgoal` accepts any parent saved under that same grant, at any depth
+  and in any later session bound to it. The operator decides whether to add children.
 
 Both creation tools return the original revision 1 result on an identical
 authorized retry. On conflict, read the current definition and activity before
@@ -99,6 +102,7 @@ Explicit creation and the other workspace commands print JSON.
 | `operator goal withdraw-completion GRANT_ID` | Closes that assignment and invalidates sessions bound to the grant. |
 | `operator goal grant-create OPERATOR_ID` | This operator may create top-level goals in this workspace until you withdraw the grant. Returns the grant ID and operator ID. |
 | `operator goal grant-subgoals PARENT_ID OPERATOR_ID` | Grants repeated creation of direct draft children under the specified parent. Returns the grant ID for `operator ask --definition-grant`. |
+| `operator goal grant-planning OPERATOR_ID` | This operator may create top-level goals and draft children under goals it saved with this grant, until you withdraw it. Returns the grant ID (action `plan_goals`) for `operator ask --definition-grant`. |
 | `operator goal grant-revision GOAL_ID OPERATOR_ID` | Grants revision of the specified goal. Returns the grant ID, goal ID and operator ID. |
 | `operator goal withdraw-definition-grant GRANT_ID` | Withdraws the definition grant and invalidates sessions bound to it. |
 
@@ -211,7 +215,7 @@ attempt and exact grant.
 | Operator reads | `list_goals`, `get_goal_tree`, `get_goal_progress`, `list_skills`, `read_skill` |
 | Recorded work review | `get_goal_work(goal_id)`, `inspect_attempt_execution(attempt_id)`, `read_work_artifact(artifact_id)`; owner-visible reads requiring a recorded run, available in advisory sessions without write grants. Audit identifies exact saved artifacts; review makes no domain writes. |
 | Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
-| Definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target |
+| Definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target. A planning grant exposes `create_goal` and `create_subgoal` under goals that grant saved |
 | Launch grants | `launch_attempt(attempt_id)`; recorded run, exact active attempt grant and current goal revision; trusted prepared inputs supplied at startup |
 | Completion grants | `complete_goal`; exact subgoal, current revision, citations and rationale |
 | Worker | `get_work_brief`, `list_skills`, `read_skill`, `submit_work_result`; credential-bound attempt authority |

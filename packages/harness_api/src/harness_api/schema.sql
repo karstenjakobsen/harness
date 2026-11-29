@@ -120,10 +120,10 @@ CREATE TABLE goal_definition_grants (
     id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
     operator_id INTEGER NOT NULL REFERENCES operators(id),
     goal_id INTEGER REFERENCES goals(id),
-    action TEXT NOT NULL CHECK (action IN ('create_goal', 'create_subgoal', 'revise_goal')),
+    action TEXT NOT NULL CHECK (action IN ('create_goal', 'create_subgoal', 'revise_goal', 'plan_goals')),
     granted_at TEXT NOT NULL,
     withdrawn_at TEXT,
-    CHECK ((action = 'create_goal') = (goal_id IS NULL))
+    CHECK ((action IN ('create_goal', 'plan_goals')) = (goal_id IS NULL))
 ) STRICT;
 
 CREATE TABLE goal_creation_retries (
