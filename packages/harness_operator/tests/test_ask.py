@@ -251,8 +251,10 @@ def test_planning_grant_cli_and_launcher_approve_both_creation_tools(
             "create_goal": {"approval_mode": "approve"},
             "create_subgoal": {"approval_mode": "approve"},
         }
-        assert "The owner delegated planning in this workspace." in options["input"]
-        assert "a single goal is a valid plan" in options["input"]
+        assert "The owner delegated planning in this workspace" in options["input"]
+        assert "list_skills" in options["input"]
+        # The workflow lives in the goal-planning skill, not the session prompt.
+        assert "retry key" not in options["input"].split("User message:")[0].lower()
         assert goals.get_run(1)["definition_grant"] == grant
         return subprocess.CompletedProcess(command, returncode=0)
 

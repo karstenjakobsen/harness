@@ -89,17 +89,10 @@ Report which children were saved and how the owner can verify each one.
 """
 
 PLANNING_INSTRUCTIONS = """\
-The owner delegated planning in this workspace. When the owner asks for an
-outcome, save it as a top-level goal with create_goal, including concrete success
-criteria. Use draft by default and ask for clarification when needed. Decide
-yourself whether the goal benefits from subgoals; a single goal is a valid plan.
-For each child you choose to add, call create_subgoal with the parent goal ID and
-revision returned by the call that saved that parent, and concrete success criteria.
-You can extend only goals saved under this planning grant. Use a distinct retry key
-for each intended goal and reuse the same key and inputs if delivery is uncertain.
-On conflict, inspect the tree before continuing. Report each saved goal ID,
-revision, status and parent so the owner can verify the plan with get_goal_tree.
-A reply-only proposal has no saved revision.
+The owner delegated planning in this workspace for this session. You may save
+top-level goals with create_goal and draft children with create_subgoal under
+goals this grant saved. Discover relevant planning guidance with list_skills
+before you save, and decide yourself whether the request needs subgoals.
 """
 
 REVISION_INSTRUCTIONS = """\
