@@ -172,6 +172,10 @@ class WorkConflictError(RuntimeError):
     """An immutable identity or saved outcome conflicts with the request."""
 
 
+class LaunchConflictError(WorkConflictError):
+    """An admitted dispatch found a retained job with conflicting ownership or inputs."""
+
+
 class WorkAuthorizationError(RuntimeError):
     """The exact grant or credential does not authorize this operation."""
 
@@ -433,7 +437,12 @@ class WorkAPI(WorkspaceDatabase):
         The admission transaction ends before network I/O. An interrupted process
         leaves unknown admission permanently closed to further dispatch.
         """
-        from ..nomad import NomadBackend, NomadRegistrationRejected, StartOutcomeUnknown
+        from ..nomad import (
+            NomadBackend,
+            NomadRegistrationRejected,
+            StartOutcomeUnknown,
+            WorkloadConflictError,
+        )
         from ..nomad_worker import NomadWorkerAttempt, NomadWorkerRuntimeBinding
 
         with self._write() as db:
@@ -515,16 +524,12 @@ class WorkAPI(WorkspaceDatabase):
                 backend.start_worker(selection, runtime)
             except NomadRegistrationRejected:
                 outcome = "rejected"
-            except (
-                OSError,
-                HTTPException,
-                ValueError,
-                StartOutcomeUnknown,
-                AttributeError,
-                TypeError,
-                KeyError,
-            ):
-                # The original fact is uncertainty, never an inferred rejection.
+            except WorkloadConflictError as error:
+                # Admission stays closed. Give callers the conflict instead of
+                # disguising a known mismatch as submission uncertainty.
+                raise LaunchConflictError(str(error)) from error
+            except StartOutcomeUnknown:
+                # The backend alone classifies transport/submission uncertainty.
                 pass
             else:
                 outcome = "confirmed"

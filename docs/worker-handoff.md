@@ -313,3 +313,22 @@ Replay does not perform a separate preliminary job read. Unexpected internal
 dispatch errors surface as failures while retaining unknown admission; they are
 not silently classified as a normal uncertain network result. Malformed
 preparation URLs return fixed validation messages without echoing their values.
+
+
+Launch error handling preserves the dispatch admission in every case:
+
+- A definite Nomad rejection returns `launch.outcome="rejected"`.
+- Only the backend's `StartOutcomeUnknown` produces a normal `unknown` submission
+  response. The model does not classify generic language or I/O exceptions as
+  submission uncertainty.
+- A retained job with conflicting metadata raises public `LaunchConflictError`,
+  a subtype of `WorkConflictError`. MCP returns that conflict to the operator and
+  records a failed dispatch call. Pre-admission input/authority conflicts retain
+  their existing denial behavior.
+- Unexpected dispatch errors propagate and MCP records failed calls. Admission
+  and its originating call remain saved; the unfinalized original launch fact
+  stays `unknown`, independently of the error delivered to the caller.
+
+After a conflict or unexpected error, a later authorized invocation still only
+inspects. A conflicting retained job is unavailable to that attempt; collection
+makes it missing. Neither observation clears admission or registers another job.

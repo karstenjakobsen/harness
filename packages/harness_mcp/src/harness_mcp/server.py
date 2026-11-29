@@ -38,6 +38,7 @@ from harness_api import (
     GoalTree,
     GoalValidationError,
     HarnessTool,
+    LaunchConflictError,
     LaunchPreparationError,
     LaunchResult,
     OperatorRun,
@@ -275,24 +276,29 @@ class HarnessServer(FastMCP):
             return await super().call_tool(name, arguments)
         except ToolError as error:
             invocation = self._invocation.get()
-            if invocation is not None and (
-                error.__cause__ is None
-                or isinstance(
-                    error.__cause__,
-                    (
-                        WorkAuthorizationError,
-                        WorkValidationError,
-                        WorkConflictError,
-                        WorkNotFoundError,
-                        LaunchPreparationError,
-                        GoalValidationError,
-                        GoalConflictError,
-                        GoalNotFoundError,
-                        RunNotFoundError,
-                        SkillNotFoundError,
-                        SkillValidationError,
-                        ValidationError,
-                    ),
+            # An admitted launch conflict is a failed dispatch, not a denial.
+            if (
+                invocation is not None
+                and not isinstance(error.__cause__, LaunchConflictError)
+                and (
+                    error.__cause__ is None
+                    or isinstance(
+                        error.__cause__,
+                        (
+                            WorkAuthorizationError,
+                            WorkValidationError,
+                            WorkConflictError,
+                            WorkNotFoundError,
+                            LaunchPreparationError,
+                            GoalValidationError,
+                            GoalConflictError,
+                            GoalNotFoundError,
+                            RunNotFoundError,
+                            SkillNotFoundError,
+                            SkillValidationError,
+                            ValidationError,
+                        ),
+                    )
                 )
             ):
                 invocation.error_outcome = "denied"

@@ -153,3 +153,70 @@ def test_ask_requires_one_grant_and_explicit_configuration(tmp_path):
     ):
         result = CliRunner().invoke(cli, ["ask", *args, "Launch"])
         assert result.exit_code == 2
+
+
+def test_shipped_stdio_returns_conflict_and_records_failed_admission(
+    monkeypatch, tmp_path, cluster, worker_inputs
+):
+    backend, jobs, posts, _, state = cluster
+    selection, runtime = worker_inputs
+    owner = tmp_path / "owner"
+    scratch, private = tmp_path / "scratch", tmp_path / "runtime"
+    scratch.mkdir()
+    private.mkdir()
+    for name in ("credential", "provider-key"):
+        (private / name).write_text("dummy-bootstrap")
+    attempt = "stdio-conflict"
+    work, goal, _, grant = prepare_owner(owner, attempt, scratch)
+    work.bind_attempt_execution(attempt, backend.address, runtime.job_id)
+    preparation = PreparedLaunch(
+        backend.address,
+        asdict(replace(selection, attempt_id=attempt)),
+        asdict(runtime),
+        str(scratch),
+        str(private),
+    )
+    config = tmp_path / "launch.json"
+    config.write_text(json.dumps({attempt: asdict(preparation)}))
+    backend.start_worker(replace(selection, attempt_id="foreign-worker"), runtime)
+    foreign_job = json.dumps(jobs, sort_keys=True)
+    goals, run, args = capture_ask_startup(monkeypatch, owner, grant["id"], config)
+
+    async def invoke():
+        async with stdio_session(args) as session:
+            conflict = await session.call_tool(
+                "launch_attempt", {"attempt_id": attempt}
+            )
+            assert conflict.isError, conflict
+            assert "different metadata" in " ".join(
+                part.text for part in conflict.content if part.type == "text"
+            )
+            call = goals.get_run(run["id"])["calls"][0]
+            assert call["outcome"] == "failed"
+            assert call["launch"]["launch"]["originating_call"] == {
+                "run_id": run["id"],
+                "sequence": 1,
+            }
+            assert call["launch"]["launch"]["outcome"] == "unknown"
+            assert len(posts) == 2
+            replay = await session.call_tool("launch_attempt", {"attempt_id": attempt})
+            assert not replay.isError
+            assert (
+                replay.structuredContent["inspection"]["availability"] == "unavailable"
+            )
+            assert json.dumps(jobs, sort_keys=True) == foreign_job
+            jobs.clear()
+            missing = await session.call_tool("launch_attempt", {"attempt_id": attempt})
+            assert not missing.isError
+            assert missing.structuredContent["inspection"]["availability"] == "missing"
+            assert missing.structuredContent["launch"] == call["launch"]["launch"]
+            assert goals.get_run(run["id"])["calls"][0] == call
+
+    asyncio.run(invoke())
+    assert [call["outcome"] for call in goals.get_run(run["id"])["calls"]] == [
+        "failed",
+        "returned",
+        "returned",
+    ]
+    assert len(posts) == 2 and not state["deletes"]
+    assert goals.get_goal(goal["id"])["status"] == goal["status"]

@@ -7,6 +7,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, replace
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Barrier, Thread
 
@@ -561,8 +562,20 @@ def test_owner_inspection_checks_durable_preparation_without_startup_config(
     assert len(cluster[2]) == 1 and not cluster[4]["deletes"]
 
 
+@pytest.mark.parametrize(
+    "error_type",
+    [
+        RuntimeError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        OSError,
+        HTTPException,
+    ],
+)
 def test_unexpected_dispatch_error_surfaces_with_admission_retained(
-    ready_launch, cluster, monkeypatch
+    ready_launch, cluster, monkeypatch, error_type
 ):
     from harness_api import NomadBackend
 
@@ -570,11 +583,11 @@ def test_unexpected_dispatch_error_surfaces_with_admission_retained(
     call = call_for(goals, run, attempt)
 
     def fail(*args):
-        raise RuntimeError("Unexpected backend failure")
+        raise error_type("Unexpected backend failure")
 
     with monkeypatch.context() as patch:
         patch.setattr(NomadBackend, "start_worker", fail)
-        with pytest.raises(RuntimeError, match="Unexpected backend"):
+        with pytest.raises(error_type, match="Unexpected backend"):
             work.launch_attempt(attempt, call=call)
     goals.finish_tool_call(call, "failed")
     saved = work.get_attempt_launch(attempt)
@@ -584,3 +597,40 @@ def test_unexpected_dispatch_error_surfaces_with_admission_retained(
     assert replay["launch"] == saved
     assert replay["inspection"]["availability"] == "missing"
     assert not cluster[2] and not cluster[4]["deletes"]
+
+
+def test_foreign_job_conflict_surfaces_and_admission_survives_collection(
+    ready_launch, cluster, tmp_path
+):
+    from harness_api import NomadWorkerAttempt, NomadWorkerRuntimeBinding
+
+    path, goals, work, _, attempt, config, grant, run = ready_launch
+    backend, jobs, posts, _, state = cluster
+    preparation = config[attempt]
+    foreign = NomadWorkerAttempt(
+        **(preparation.selection | {"attempt_id": "someone-elses-attempt"})
+    )
+    runtime = NomadWorkerRuntimeBinding(**preparation.runtime)
+    backend.start_worker(foreign, runtime)
+    foreign_job = json.dumps(jobs, sort_keys=True)
+    call = call_for(goals, run, attempt)
+    with pytest.raises(WorkConflictError, match="different metadata"):
+        work.launch_attempt(attempt, call=call)
+    saved = WorkAPI(path).get_attempt_launch(attempt)
+    assert saved["originating_call"] == call and saved["grant_id"] == grant["id"]
+    assert saved["outcome"] == "unknown" and saved["finalized_at"] is None
+    goals.finish_tool_call(call, "failed")
+    history = goals.get_run(run["id"])
+    replay = work.launch_attempt(attempt, call=call_for(goals, run, attempt))
+    assert replay["inspection"]["availability"] == "unavailable"
+    assert replay["launch"] == saved
+    assert json.dumps(jobs, sort_keys=True) == foreign_job
+    jobs.clear()
+    config_path = tmp_path / "launch.json"
+    config_path.write_text(
+        json.dumps({key: asdict(value) for key, value in config.items()})
+    )
+    found = fresh_launch(path, attempt, config_path, grant["id"])
+    assert found["launch"] == saved and found["inspection"]["availability"] == "missing"
+    assert goals.get_run(run["id"])["calls"][0] == history["calls"][0]
+    assert len(posts) == 2 and not state["deletes"]

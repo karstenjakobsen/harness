@@ -134,3 +134,25 @@ zero skips** all passed. Scoped cleanup and post-run readiness passed; developer
 cluster/unrelated workloads stayed running. Signed-in tests remain not run under
 the zero-AI constraint. The pre-existing validator import cycle remains the
 separate cleanup already noted in the Phase 4 plan.
+
+
+## Dispatch-error follow-up to `301a102`
+
+The launch operation now catches only typed submission uncertainty for a normal
+`unknown` result. A retained-job metadata conflict raises public
+`LaunchConflictError` (a `WorkConflictError` subtype), and MCP delivers that error
+and records a failed dispatch call. Unexpected language and I/O exceptions
+propagate as failed calls. Admission and the original call/grant/execution links
+remain saved in every case; replay never enters registration, even after the
+foreign job is collected. The saved original unknown fact remains separate from
+the error delivered to the operator. No schema or retry/judgment logic changed.
+
+The [error evidence script](SLICE21_ERRORS_EVIDENCE.sh) and
+[capture](SLICE21_ERRORS_EVIDENCE.md) record the failing regressions and final
+verification: `make check`, production type checks, **492 offline tests** and
+**54 focused model/stdio tests** passed. The stdio test verifies an explicit
+conflict, failed-call audit and read-only retrieval; the HTTP fixture and fresh
+process verify zero replay registrations and unchanged foreign-job/history data.
+Earlier evidence scripts and captures remain unchanged. Signed-in tests stayed
+off under the retained zero-AI constraint; real Nomad placement was not rerun for
+this error-only fix, and no developer cluster resources were accessed.
