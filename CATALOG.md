@@ -1,4 +1,10 @@
-# CLI command catalog
+# Command catalog
+
+Entry points: the [operator CLI](#operator-cli), the [MCP servers](#mcp-tools), the
+[Python and HTTP interfaces](#public-python-and-http-interfaces), the
+[Make targets](#make-targets) and the [Nomad launcher](#nomad-launcher).
+
+## Quick start
 
 Run `make setup`, then activate `.venv` with `source .venv/bin/activate`.
 `operator` and `harness-operator` are equivalent executables. From the repository
@@ -9,15 +15,13 @@ root, `uv run --locked --package harness-operator operator` also works.
 
 All three commands accept `--workspace PATH`, defaulting to the caller's working
 directory. The database is `.harness/goals.sqlite3` beneath that destination.
-For `ask`, that resolved destination is also the working directory for Codex and
-its operator MCP subprocess, so workspace file reads use the selected project.
-The CLI always uses the built-in owner `admin`. It does not contact the HTTP API.
+The CLI always uses the built-in owner `admin` and does not contact the HTTP API.
 
 | Command | What it does |
 | --- | --- |
 | `operator register NAME [--workspace PATH] [--mission TEXT]` | Returns the active registration as JSON. An identical repeat returns the same numeric ID. A different mission for an active name conflicts. |
 | `operator ask [--operator NAME] [--workspace PATH] [--trace-file PATH] [--launch-config PATH] [MESSAGE]` | Starts one recorded Codex conversation. A named session may use its operator MCP tools; plain ask remains advisory. Accepts a quoted message, piped input or a prompted message. |
-| `operator call --operator NAME [--workspace PATH] --list` | Discovers tools from the shipped named stdio server and prints JSON with tool names, input schemas and metadata. Starts no AI session. |
+| `operator call --operator NAME [--workspace PATH] --list` | Discovers tools from the shipped named stdio server and prints JSON with tool names, input schemas and metadata. Starts no AI session. Cannot be combined with a tool or `--json`. |
 | `operator call --operator NAME [--workspace PATH] [--launch-config PATH] TOOL [--json OBJECT]` | Invokes one operator MCP tool with the supplied JSON object, defaulting to `{}`. Prints its structured result as JSON, or the MCP result envelope when there is no structured result. |
 
 ```sh
@@ -30,34 +34,70 @@ operator call --operator planner get_goal_work --json '{"goal_id":1}'
 operator ask --operator planner "Review my saved goal and suggest the next step."
 ```
 
-Use IDs returned by tools in subsequent calls. `call` uses the MCP client library
-and the same shipped server as external local clients. Its server owns the recorded
-run and audits tool invocations. New operator tools require no Click changes.
-Invalid JSON, startup failures and tool errors return nonzero with diagnostics on
-stderr; successful stdout is machine-readable JSON. `--list` cannot be combined
-with a tool or `--json`.
+Use IDs returned by tools in subsequent calls. Successful stdout is
+machine-readable JSON. Invalid JSON, startup failures and tool errors return
+nonzero with diagnostics on stderr.
 
-Named startup imports the committed skill catalog and binds the numeric registration.
-Registration authorizes existing operator MCP tools, rechecked on every write.
-Creation retry keys belong to that registration across runs. Revocation remains
-available through `OperatorAPI.unregister_operator` and HTTP; it invalidates open
-sessions. Registering the same name afterward creates a new identity and does not
-revive old sessions. [Session and authority details](docs/operator.md)
+### Behavior
 
-`ask` requires an installed, signed-in Codex CLI. Sign in with `codex login --device-auth`; registration itself needs no Codex login. A trace file is created
-exclusively with private permissions and records Codex events separately from the
-reply. `--launch-config` passes trusted prepared inputs at server startup; tool
-arguments remain exactly those advertised by MCP.
+- `call` uses the MCP client library and the same shipped server as external local
+  clients. That server owns the recorded run and audits tool invocations. New
+  operator tools require no Click changes.
+- `ask` requires an installed, signed-in Codex CLI (`codex login --device-auth`);
+  registration itself needs no Codex login. The resolved workspace is also the
+  working directory for Codex and its operator MCP subprocess, so file reads use
+  the selected project.
+- A trace file is created exclusively with private permissions and records Codex
+  events separately from the reply.
+- `--launch-config` passes trusted prepared inputs at server startup; tool
+  arguments remain exactly those advertised by MCP.
 
-Owner administration, scoped-grant selection and direct goal/run/work commands
-are outside this CLI. Public Python and HTTP operations retain their independent
+### Registration and authority
+
+Named startup imports the committed skill catalog and binds the numeric
+registration. Registration authorizes existing operator MCP tools, rechecked on
+every write. Creation retry keys belong to that registration across runs.
+Revocation remains available through `OperatorAPI.unregister_operator` and HTTP;
+it invalidates open sessions. Registering the same name afterward creates a new
+identity and does not revive old sessions. [Session and authority details](docs/operator.md)
+
+### Out of scope
+
+Owner administration, scoped-grant selection and direct goal/run/work commands are
+outside this CLI. Public Python and HTTP operations retain their independent
 contracts. [Worker preparation and its separate endpoint](docs/worker-handoff.md)
+
+## MCP tools
+
+Operator server: `uv run --package harness-mcp harness_mcp`. Worker server:
+`python -P -m harness_mcp.worker --workspace PATH`; its Bearer credential fixes the
+attempt and exact grant.
+
+| Surface | Callable tools and authority |
+| --- | --- |
+| Operator reads | `list_goals`, `get_goal_tree`, `get_goal_progress`, `list_skills`, `read_skill` |
+| Recorded work review | `get_goal_work(goal_id)`, `inspect_attempt_execution(attempt_id)`, `read_work_artifact(artifact_id)`. Owner-visible reads requiring a recorded run, available in advisory sessions without write grants. Audit identifies exact saved artifacts; review makes no domain writes. |
+| Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
+| Named registration | All operator tools above and below. Completion still needs citations and the current revision; launch still needs trusted preparation. Active registration is rechecked on writes. |
+| Scoped definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target. A planning grant exposes `create_goal` and `create_subgoal` under goals that grant saved. |
+| Scoped delegation grants | `delegate_work(goal_id, expected_revision, brief, workspace_input, retry_key)`; recorded run and exact active delegation grant for that goal and current revision. Saves a brief without preparing an attempt. |
+| Scoped launch grants | `launch_attempt(attempt_id)`; recorded run, exact active attempt grant and current goal revision. |
+| Scoped completion grants | `complete_goal`; exact subgoal, current revision, citations and rationale. |
+| Worker | `get_work_brief`, `list_skills`, `read_skill`, `submit_work_result`; credential-bound attempt authority. |
+
+Delegation and launch are separate steps. `delegate_work` only saves a brief;
+preparing an attempt requires a trusted caller. `launch_attempt` takes a prepared
+attempt under standing registration or an exact launch grant. It requires an
+explicit workspace, a recorded run and trusted runtime configuration (supplied at
+startup via `--launch-config`); advisory and unrecorded invocation is denied
+before any scheduler request. Launch admission prevents a second dispatch after
+collection or a lost reply.
 
 ## Public Python and HTTP interfaces
 
 Import public names from `harness_api`; models own authority, validation,
-persistence and transactions. See [HTTP routes and activity](docs/http-api.md)
-for the FastAPI contracts and [identity and attribution](TERMINOLOGY.md#identity-and-attribution).
+persistence and transactions. See [HTTP routes and activity](docs/http-api.md) for
+the FastAPI contracts and [identity and attribution](TERMINOLOGY.md#identity-and-attribution).
 
 | Interface | Purpose |
 | --- | --- |
@@ -73,38 +113,19 @@ for the FastAPI contracts and [identity and attribution](TERMINOLOGY.md#identity
 | `NomadBackend.inspect_worker(attempt, runtime_binding)` | Read-only inspection against the full prepared-input fingerprint, checked on both the job and allocation's embedded job. Uses the shared inspector and never registers. |
 | `WorkloadSpec`, `NomadBackend.start/inspect/stop` | Submit and observe the separate digest-pinned workload contract on a caller-selected cluster. [Local Nomad](docs/local-nomad.md) |
 
-The renderer remains pure. Trusted Python worker submission now connects it to
-Nomad; generic `WorkloadSpec` submission retains its existing contract. The trusted
-caller assigns one cluster and job ID per attempt and reuses both after a timeout
-or lost reply. `stop` refuses jobs without recognized Harness bookkeeping.
-Recorded operator MCP exposes `launch_attempt(attempt_id)` for a prepared
-attempt under standing registration or an exact launch grant. It requires an explicit workspace, recorded
-run and trusted runtime configuration; advisory and unrecorded invocation is
-denied before any scheduler request. Operators can save a work brief through
-`delegate_work`; preparing an attempt still requires a trusted caller.
-Launch admission prevents a second dispatch after collection or a lost
-reply, while raw backend submission retains its separate trusted-caller contract.
+Nomad notes:
 
-## MCP tools
-
-The standalone operator server runs with
-`uv run --package harness-mcp harness_mcp`. Worker MCP is served separately by
-`python -P -m harness_mcp.worker --workspace PATH`; its Bearer credential fixes the
-attempt and exact grant.
-
-| Surface | Callable tools and authority |
-| --- | --- |
-| Operator reads | `list_goals`, `get_goal_tree`, `get_goal_progress`, `list_skills`, `read_skill` |
-| Recorded work review | `get_goal_work(goal_id)`, `inspect_attempt_execution(attempt_id)`, `read_work_artifact(artifact_id)`; owner-visible reads requiring a recorded run, available in advisory sessions without write grants. Audit identifies exact saved artifacts; review makes no domain writes. |
-| Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
-| Named registration | All existing operator tools, with completion citations/current revision and trusted preparation still required for launch; active registration rechecked on writes |
-| Scoped definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target. A planning grant exposes `create_goal` and `create_subgoal` under goals that grant saved |
-| Scoped delegation grants | `delegate_work(goal_id, expected_revision, brief, workspace_input, retry_key)`; recorded run, exact active delegation grant for that goal and current revision; saves a brief without preparing an attempt |
-| Scoped launch grants | `launch_attempt(attempt_id)`; recorded run, exact active attempt grant and current goal revision; trusted prepared inputs supplied at startup |
-| Scoped completion grants | `complete_goal`; exact subgoal, current revision, citations and rationale |
-| Worker | `get_work_brief`, `list_skills`, `read_skill`, `submit_work_result`; credential-bound attempt authority |
+- The renderer stays pure; `start_worker` connects it to Nomad. Generic
+  `WorkloadSpec` submission keeps its own contract, and raw backend submission
+  remains a trusted-caller operation.
+- The trusted caller assigns one cluster and job ID per attempt and reuses both
+  after a timeout or lost reply.
+- `stop` refuses jobs without recognized Harness bookkeeping.
 
 ## Make targets
+
+Variables: `UV` (default `uv`), `WORKER_IMAGE` (default `harness-worker:slice10`),
+`NOMAD_ADDR` (default `http://127.0.0.1:14646`).
 
 | Target | Purpose |
 | --- | --- |
@@ -115,13 +136,16 @@ attempt and exact grant.
 | `make test` | Run offline package tests, including the installed API wheel and worker entrypoints. |
 | `make test-live` | Run signed-in operator acceptance separately, excluding Nomad worker cases. |
 | `make test-live-extended` | Alias for `test-live`; retained contract. |
+| `make test-nomad` | Start/reuse the local cluster and test deterministic workloads through `NomadBackend`. |
 | `make worker-image [WORKER_IMAGE=TAG]` | Build the Codex image from `workers/Dockerfile`. [Both worker builds](docs/worker-handoff.md#build-worker-images) |
 | `make nomad-server`, `make nomad-agent` | Start the local server, then the Docker-capable host client. |
 | `make nomad-up` | Start both cluster components. [Prerequisites](docs/local-nomad.md) |
-| `make test-nomad` | Start/reuse the local cluster and test deterministic workloads through `NomadBackend`. |
 | `make nomad-down` | Stop this checkout's client and remove its Compose server **and data volume**, discarding local Nomad state. |
 
-The launcher also supports `infra/nomad/cluster.sh identity` for diagnostics and
-`assert-down` for cold-start/teardown checks. Use a disposable checkout for
-acceptance, check the reserved ports, and leave an existing developer cluster
-running. [Transition and state-loss warning](docs/local-nomad.md#directory-transition-and-data-loss)
+## Nomad launcher
+
+`infra/nomad/cluster.sh` backs the `nomad-*` targets (`server`, `agent`, `down`)
+and also supports `identity` for diagnostics and `assert-down` for
+cold-start/teardown checks. Use a disposable checkout for acceptance, check the
+reserved ports, and leave an existing developer cluster running.
+[Transition and state-loss warning](docs/local-nomad.md#directory-transition-and-data-loss)

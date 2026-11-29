@@ -9,9 +9,10 @@ Preparation and launch remain separate decisions; neither changes goal status.
 
 - [ ] Define one owner-configured runtime at trusted session startup: explicit
   Nomad destination, pinned worker image, task identity, worker MCP endpoint,
-  provider credential source, and authorized roots for scratch, private runtime
-  files and any repository input. Define how host volumes are registered and
-  made available to the selected Nomad client. Configuration must work across
+  provider credential source, and authorized roots for scratch and private runtime
+  files. Configure one pinned image and advertise or validate its supported worker;
+  reject a worker/image mismatch. Identify the Nomad client that can see both
+  roots and pin both host volumes to it. Configuration must work across
   separate `operator call` processes and must not contain secret bytes in tool
   arguments or responses. Reject missing or unusable configuration before launch;
   never fall back to another workspace or destination.
@@ -23,30 +24,41 @@ Preparation and launch remain separate decisions; neither changes goal status.
   of creating a parallel launch path. Keep the CLI generic through `call`.
 - [ ] In the model, check the recorded call, active owner-scoped registration,
   owner-visible work item, open goal and its current revision before writes,
-  including retries. Assignment alone is insufficient. Keep scoped sessions
-  denied unless an exact preparation grant is explicitly supported; do not treat
-  a delegation, launch or worker grant as preparation authority. Recheck the
-  exact authority on every retry, including after unregister and re-register.
+  including retries. `prepare_attempt` requires an active named registration;
+  assignment and existing scoped sessions or grants do not authorize it.
+  Recheck registration on every retry, including after unregister and re-register.
 - [ ] Scope retry identity to the stable registration across runs. Identical
   requests recover the same attempt and prepared inputs; changed settings under
   the same key conflict. A deliberate new attempt uses a new key. Enforce this
   under concurrent calls and retain the original committing call and attribution
   after lost replies. Validate revision and authority on replay.
-- [ ] Prepare a disjoint scratch directory, attempt-bound worker credential,
-  private runtime directory, scheduler binding and launch inputs from the saved
-  item and trusted runtime. For repository input, authorize the requested source
-  before access and prepare an isolated checkout at the saved SHA; never modify
-  the original checkout. Ensure volumes and provider delivery are ready for the
-  selected runtime. Persist enough non-secret state for a fresh process to launch
-  the same attempt through `launch_attempt(attempt_id)` without a hand-written
-  per-attempt launch file.
+- [ ] Support empty workspace input only. Reject a work item requesting repository
+  input with a clear unsupported-input error before creating resources. Defer Git
+  authorization and checkout preparation to a follow-up.
+- [ ] Have `WorkAPI` own authorization, attempt identity, retry keys, preparation
+  state and audit attribution. Reserve the attempt durably before external work;
+  a runtime adapter creates disjoint scratch and private directories, stages the
+  attempt credential and provider delivery, and registers or verifies Nomad
+  volumes. Keep filesystem and Nomad operations outside SQLite write transactions.
+  Give each volume a stable attempt-specific identity. On retry after a lost
+  registration reply, look up each volume and verify its node, host path and
+  access mode; a mismatch blocks readiness. Mark preparation ready only after
+  both volumes and the other operations succeed, rechecking authority and revision
+  when recording readiness.
+- [ ] Persist the scheduler binding and enough non-secret preparation state for
+  a fresh process using the same once-configured runtime to call the existing
+  `launch_attempt(attempt_id)`. Update its current per-attempt configuration
+  lookup as needed: ready must mean no per-attempt file or repeated owner setup is
+  required, while preserving existing prepared-launch callers.
 - [ ] Define recovery for failures between database writes and filesystem or
   volume operations: retry resumes the same preparation without rotating a
-  working credential or creating another attempt; conflicts and partial failures
-  leave no launchable incomplete preparation. Protect private files and never
-  expose credentials in responses, logs or audit records. Clean up only resources
-  owned by the failed preparation. Preserve existing launch admission, replay,
-  worker credential and artifact semantics.
+  working credential or creating another attempt. Concurrent authorized callers
+  must converge on the same directories, credential and volumes. An interrupted
+  preparation remains resumable and cannot launch; a failed caller must never
+  remove resources another caller has made ready. Protect private files and never
+  expose credentials in responses, logs or audit records. A retry with a changed
+  destination must report a mismatch rather than move the attempt. Preserve
+  launch admission, replay, worker credential and artifact semantics.
 - [ ] Add the tool to named discovery, recorded-call audit and `ask` approval.
   Advisory sessions must neither discover nor invoke it successfully. Guidance
   should let the operator decide whether and when to prepare and launch; it must
@@ -58,24 +70,38 @@ Preparation and launch remain separate decisions; neither changes goal status.
   dependencies: valid preparation, cross-process replay, changed-input conflict,
   concurrent retries, lost reply, partial failure and recovery, transaction
   rollback, credential privacy, disjoint scratch and explicit destination.
-  Test first use and reopening saved data if the schema changes.
+  Simulate Nomad accepting a volume registration while its reply is lost; a second
+  `operator call` must finish the same attempt. Exercise concurrent resumption
+  with that fixture and verify identical directories, credential and volumes,
+  no launch before readiness, and no cleanup of resources made ready by another
+  caller. Verify volume node, path and access-mode mismatches and a changed
+  destination block readiness. Test unsupported repository input and worker/image
+  mismatch before creating resources. Test first use and reopening saved data if
+  the schema changes.
 - [ ] Test valid standing authority, wrong owner/target, stale revision, closed
   goal, assignment without authority, withdrawn registration and re-registration.
-  Cover any supported scoped grant, out-of-scope target, withdrawal and regrant;
-  old sessions remain denied. Denied writes and failures preserve existing history.
+  Verify existing scoped sessions are denied, including after grant withdrawal
+  and regrant. Old named sessions stay denied after re-registration. Denied writes
+  and failures preserve existing history.
   Check both MCP discovery and direct invocation from an advisory session.
-- [ ] Through installed `operator call` in separate processes, register an
-  operator, create a draft goal and delegate one work item. With runtime configured
-  once, discover and invoke `prepare_attempt`, replay it, then invoke the existing
-  `launch_attempt` with the returned ID. Use the existing scheduler fixture to
-  assert one work item, one attempt, one scheduler submission, stable destination
-  and recorded launch outcome. Verify the goal stays draft and no owner supplies
-  an attempt ID or per-attempt launch configuration.
-- [ ] Exercise the same open-ended request before and after the necessary evidence
-  or preparation is available in a signed-in operator session. Inspect the trace
-  and saved state for discretion and the prepare-to-launch handoff. Run
-  `make check`, `make test` and signed-in `make test-live`; report live results
-  and any unavailable prerequisite separately.
+- [ ] Through installed `operator call` in separate processes, register `planner`
+  and another named operator, create a draft goal and delegate one work item.
+  Configure the runtime once; have the second operator prepare it, then launch
+  and replay the launch from fresh processes.
+  In the scheduler fixture count volume registrations separately from job
+  submissions: preparation creates zero jobs; launch and replay submit exactly
+  one. Verify one work item and one attempt, stable destination, recorded launch
+  outcome, and the goal still draft. From the goal ID recover who delegated,
+  who prepared, and which call launched the attempt. No owner supplies an attempt
+  ID or per-attempt launch configuration.
+- [ ] In a fixture-backed signed-in operator session, seed the saved work item and
+  ask once: “Launch the work we just delegated for goal 1.” Supply no attempt ID,
+  tool names or intermediate instructions. Inspect the trace and saved state to
+  verify the operator prepares and launches the same attempt and accurately
+  reports scheduler acceptance accurately. A later real Nomad run can prove placement
+  and delivery.
+- [ ] Run `make check`, `make test` and signed-in `make test-live`; report live
+  results and any unavailable prerequisite separately.
 
 ## Documentation and evidence
 
