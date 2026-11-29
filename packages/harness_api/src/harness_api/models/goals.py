@@ -300,7 +300,7 @@ def _calendar_date(value: str, label: str) -> str:
     try:
         if date.fromisoformat(value).isoformat() == value:
             return value
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         pass
     raise GoalValidationError(f"{label} must be a calendar date in YYYY-MM-DD format.")
 
