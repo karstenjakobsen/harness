@@ -171,6 +171,10 @@ class NomadBackend:
                 with error:
                     detail = error.read().decode(errors="replace")
             except (OSError, HTTPException, ValueError) as read_error:
+                if error.code < 500 and error.code != 409:
+                    raise RuntimeError(
+                        f"Nomad rejected registration ({error.code}); response body could not be read."
+                    ) from read_error
                 cause = f"HTTP {error.code}: {read_error}"
             else:
                 if (

@@ -350,6 +350,22 @@ def test_worker_registration_rejection_is_not_uncertain(cluster, worker_inputs):
     assert not jobs and state["reads"] == []
 
 
+def test_truncated_forbidden_response_does_not_recover_retained_job(
+    cluster, worker_inputs
+):
+    backend, jobs, _, _, state = cluster
+    backend.start_worker(*worker_inputs)
+    original = copy.deepcopy(jobs)
+    state["truncated_status"] = 403
+    state["reads"].clear()
+
+    with pytest.raises(RuntimeError, match=r"Nomad rejected registration \(403\)"):
+        backend.start_worker(*worker_inputs)
+
+    assert state["reads"] == []
+    assert jobs == original and state["deletes"] == []
+
+
 @pytest.mark.parametrize("worker", [False, True])
 @pytest.mark.parametrize("status", [409, 500])
 @pytest.mark.parametrize("recovery", ["matching", "unavailable", "conflicting"])

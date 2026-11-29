@@ -55,6 +55,12 @@ running. Slice 18 lifecycle acceptance stays separate and pending.
 
 ## Completion status
 
+The [truncated-403 follow-up](SLICE19a_FORBIDDEN_EVIDENCE.md) also passes:
+definite HTTP rejections remain rejected with incomplete bodies, and the new
+regression verifies zero recovery reads and no retained-job mutation. Final
+offline verification passed 50 backend tests and the 385-test suite, plus lint,
+formatting and production type checks. The original evidence capture is unchanged.
+
 Closed by [SLICE19a_EVIDENCE.md](SLICE19a_EVIDENCE.md): both selected cases
 passed without skips, both scoped cleanups completed, and the existing cluster
 remained ready. The truncated-response regression passed for generic and worker

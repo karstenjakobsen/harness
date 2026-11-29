@@ -116,8 +116,10 @@ These scheduler records are not new Harness domain audit events.
 Registration is create-only. An identical request retrieves the retained job
 without restarting it, including after completion or stop. A changed request,
 foreign job or incompatible bookkeeping raises `WorkloadConflictError` and leaves
-the retained job untouched. If the reply is interrupted, the backend checks the
-same job ID. `StartOutcomeUnknown` means it could not confirm the outcome: retry
+the retained job untouched. A definite HTTP rejection such as 401 or 403 remains
+a rejection when its response body is truncated; it triggers no recovery read.
+For an interrupted reply eligible for recovery, the backend checks the same job
+ID. `StartOutcomeUnknown` means it could not confirm the outcome: retry
 the original attempt/binding against the same cluster, rather than changing the
 job ID. No automatic execution retry or fallback cluster is used. Recovery is
 limited to retained Nomad records; there is no durable execution ledger or
