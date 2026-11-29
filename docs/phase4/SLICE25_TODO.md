@@ -84,3 +84,34 @@ Preparing a new worker attempt from a goal remains outside the operator CLI.
 Owner revocation, evidence submission, work preparation and other independently
 called model/HTTP operations remain available through those interfaces; removing
 Click commands adds no operator authority.
+
+
+## Review follow-up — 2026-11-29
+
+Reviewed boundaries, naming/API consistency, cleanup, contracts, conventions,
+verification and test quality. No new layer-boundary or API naming issue was found.
+Fixed two static typing issues in error formatting and authority-to-tool mapping;
+public names, permissions and response shapes are unchanged. Removed stale,
+duplicate retired-option tests, strengthened startup/error audit checks, and added
+concurrent registration and legacy-workspace ambiguity coverage.
+
+Live acceptance exposed a valid missing-membership-confirmation explanation that
+the matcher rejected. Two deterministic acceptance cases failed first; a narrow
+matcher extension and three additional rejection cases now pass. Named review
+specifies its goal ID and uses the same open-ended request before/after stronger
+evidence. A subsequent offline failure exposed a host clock rollback; a controlled
+clock reproduces it, and history tests now order sequential reviews by stable run
+IDs without changing production timestamps.
+
+Final verification: lint/formatting passed; **543 offline tests passed with warnings
+as errors**, 19 live/Nomad cases deselected; static type checking passed for all
+three production packages. All **29 matcher cases** and the deterministic clock
+regression passed. The signed-in full run passed eight cases; the corrected
+discretion case passed on its targeted rerun, so all nine applicable live cases
+have passed across those runs. No real scheduler/worker or Kiro UI acceptance was
+run, and the developer cluster was left alone.
+
+[Review script](SLICE25_REVIEW_EVIDENCE.sh) and
+[review capture](SLICE25_REVIEW_EVIDENCE.md) preserve the final candidate hashes,
+checks, initial failures and corrections. Earlier evidence and concurrent user
+edits were preserved; this review performed no Git staging or commit.
