@@ -190,17 +190,25 @@ class WorkBrief(TypedDict):
     goal: Goal
 
 
-class WorkerCall(TypedDict):
-    id: int
-    attempt_id: str
-    grant_id: int | None
+class WorkerCallSummary(TypedDict):
     tool: str
     outcome: Literal["returned", "denied", "failed"]
     started_at: str
     finished_at: str
-    arguments: dict
     artifact_id: int | None
+
+
+class WorkerCall(WorkerCallSummary):
+    id: int
+    attempt_id: str
+    grant_id: int | None
+    arguments: dict
     error: str | None
+
+
+class WorkerCallHistory(TypedDict):
+    attempt_id: str
+    calls: list[WorkerCallSummary]
 
 
 class WorkAttemptDetails(TypedDict):
@@ -442,6 +450,7 @@ class WorkAPI(WorkspaceDatabase):
             "inspect_attempt_execution": "target_attempt_id",
             "read_work_artifact": "target_artifact_id",
             "get_worker_options": None,
+            "list_worker_calls": "target_attempt_id",
         }[tool]
         if (
             context["run_outcome"] != "unfinished"
@@ -2107,6 +2116,30 @@ class WorkAPI(WorkspaceDatabase):
             db.execute("BEGIN")
             self._attempt(db, attempt_id)
             return self._worker_calls(db, attempt_id)
+
+    def review_worker_calls(
+        self, attempt_id: str, *, call: CallReference | None = None
+    ) -> WorkerCallHistory:
+        """Expose the worker's recorded actions without its arguments or errors."""
+        with self._review_transaction(call) as db:
+            self._review_call(db, call, "list_worker_calls", attempt_id)
+            attempt = self._attempt(db, attempt_id)
+            item = self._item(db, attempt["work_item_id"])
+            result = WorkerCallHistory(
+                attempt_id=attempt_id,
+                calls=[
+                    WorkerCallSummary(
+                        tool=record["tool"],
+                        outcome=record["outcome"],
+                        started_at=record["started_at"],
+                        finished_at=record["finished_at"],
+                        artifact_id=record["artifact_id"],
+                    )
+                    for record in self._worker_calls(db, attempt_id)
+                ],
+            )
+            self._save_review(db, call, item["goal_id"], result)
+            return result
 
     def _worker_calls(
         self, db: sqlite3.Connection, attempt_id: str

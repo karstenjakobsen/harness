@@ -42,7 +42,14 @@ An identical observation retry returns HTTP 200 with the original evidence ID.
 Reusing a saved report’s key with different content returns 409. Submitting a new
 observation dated after today in UTC returns 422 and leaves its retry key available.
 A stale completion revision, conflicting completion retry, or citation from
-another goal returns 422.
+another goal returns 422. A cited artifact review must match the completion
+revision.
+
+Progress and history can include an operator's `source=artifact_review`
+observation. Its `artifact_review` object records the exact artifact and SHA-256,
+attempt, submitting worker grant, reviewer operator ID, and content-read reference.
+The user ID in `submitted_by` is null for this evidence type. It contributes no
+owner-confirmed dates. See [the operator workflow](operator.md#review-a-worker-delivery-and-decide).
 
 ### Operator activity
 
@@ -97,7 +104,9 @@ follow the reference to `GET /skills/{skill_id}/revisions/{revision}`. Append
 contributes zero entries to that reverse lookup.
 
 Each result reference retains its goal ID, revision and any returned status. `observation_ids`
-identifies observation records returned by a progress call. A result's `decision`
+identifies observation records returned by a progress or review call. An artifact
+review call uses `committed_observation_id` for the original write or
+`retrieved_observation_id` for a retry. A result's `decision`
 identifies the event and its citations, including the statement evidence ID when
 present. For completion, follow `committed_event_id` from the call to the timeline's
 decision and its `committing_call`. An identical authorized retry uses

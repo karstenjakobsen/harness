@@ -79,7 +79,8 @@ attempt and exact grant.
 | --- | --- |
 | Operator reads | `list_goals`, `get_goal_tree`, `get_goal_progress`, `list_skills`, `read_skill` |
 | Worker options | `get_worker_options()` returns availability, the configured worker/image, observed CLI catalog, model-specific effort levels and workspace defaults. Recorded owner-visible read, including advisory sessions; grants no preparation or launch authority. |
-| Recorded work review | `get_goal_work(goal_id)`, `inspect_attempt_execution(attempt_id)`, `read_work_artifact(artifact_id)`. Owner-visible reads requiring a recorded run, available in advisory sessions without write grants. Audit identifies exact saved artifacts; review makes no domain writes. |
+| Recorded work review reads | `get_goal_work(goal_id)`, `inspect_attempt_execution(attempt_id)`, `read_work_artifact(artifact_id)`, `list_worker_calls(attempt_id)`. Owner-visible reads requiring a recorded run, available in advisory sessions. Audit identifies exact saved artifacts and records the worker-call fields returned. |
+| Artifact review observation | `record_artifact_review(goal_id, expected_revision, artifact_id, assessment)`. Requires active named registration and a successful content read by that registration. Returns an evidence ID for a one-time goal without changing its status. |
 | Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
 | Named registration | All operator tools above and below. `prepare_attempt(work_item_id, retry_key, worker?, model?, effort?)` uses workspace defaults when selection is omitted; model/effort overrides must be supplied together. Invalid pairs are rejected before reservation. Active registration is rechecked on writes. |
 | Scoped definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target. A planning grant exposes `create_goal` and `create_subgoal` under goals that grant saved. |

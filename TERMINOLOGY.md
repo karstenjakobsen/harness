@@ -78,6 +78,7 @@ scoped to the goal and submitting identity, with one scope for unattributed requ
 | Skill catalog | The currently discoverable skill revisions. Removed revisions remain available by exact ID and revision where authorized. |
 | Listed skill / skill read | Discovery exposes a skill's name and description; a read exposes its exact revision's instructions. Neither proves the instructions were followed. |
 | Work content read | Exposure of an exact saved artifact and its attribution, hash and representation. Listing metadata does not establish a content read. |
+| Artifact review | A goal observation with `source=artifact_review` recording a named operator's assessment of an exact saved artifact for a one-time goal revision. It keeps the worker's submitting grant and attempt, the artifact ID and SHA-256, the reviewer's operator ID, and the qualifying content read. An assessment can report a shortfall. It adds no owner-confirmed dates and changes no goal status. |
 
 In history, `created_at` dates a revision, `recorded_at` dates evidence
 submission, `reported_date` is the calendar date a statement concerns, and

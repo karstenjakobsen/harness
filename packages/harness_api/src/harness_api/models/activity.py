@@ -29,6 +29,8 @@ type HarnessTool = Literal[
     "inspect_attempt_execution",
     "read_work_artifact",
     "get_worker_options",
+    "record_artifact_review",
+    "list_worker_calls",
 ]
 type DefinitionAction = Literal[
     "create_goal", "create_subgoal", "revise_goal", "plan_goals"
@@ -43,6 +45,7 @@ DEFINITION_ACTION_TOOLS: dict[DefinitionAction, tuple[HarnessTool, ...]] = {
 }
 OPERATOR_WRITE_TOOLS: tuple[HarnessTool, ...] = (
     "complete_goal",
+    "record_artifact_review",
     "create_goal",
     "create_subgoal",
     "revise_goal",
@@ -102,6 +105,8 @@ class CallReadReference(CallReference):
     outcome: CallOutcome
     committed_event_id: int | None
     retrieved_event_id: int | None
+    committed_observation_id: NotRequired[int | None]
+    retrieved_observation_id: NotRequired[int | None]
     committed_revision: RevisionReference | None
     retrieved_revision: RevisionReference | None
     committed_work_item_id: NotRequired[int | None]
@@ -254,6 +259,8 @@ def work_result_reference(call: CallReadReference) -> dict:
         key: call[key]
         for key in (
             "work_read",
+            "committed_observation_id",
+            "retrieved_observation_id",
             "target_work_item_id",
             "prepared_attempt_id",
             "target_artifact_id",
@@ -416,7 +423,18 @@ def run_calls(
                     "inspect_attempt_execution",
                     "read_work_artifact",
                     "get_worker_options",
+                    "list_worker_calls",
                 )
+                else {}
+            ),
+            **(
+                {
+                    "target_artifact_id": row["target_artifact_id"],
+                    "resolved_artifact_id": row["resolved_artifact_id"],
+                    "committed_observation_id": row["committed_observation_id"],
+                    "retrieved_observation_id": row["retrieved_observation_id"],
+                }
+                if row["tool"] == "record_artifact_review"
                 else {}
             ),
             **(
@@ -472,6 +490,7 @@ def run_calls(
                 "inspect_attempt_execution",
                 "read_work_artifact",
                 "get_worker_options",
+                "list_worker_calls",
             )
             else None,
             returned_history=json.loads(row["returned_history"])
@@ -563,7 +582,12 @@ def related_calls(
             relationship = "listed"
         elif (
             tool
-            in ("launch_attempt", "inspect_attempt_execution", "read_work_artifact")
+            in (
+                "launch_attempt",
+                "inspect_attempt_execution",
+                "read_work_artifact",
+                "list_worker_calls",
+            )
             or row["target_goal_id"] == goal_id
         ):
             relationship = "requested"

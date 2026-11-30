@@ -122,6 +122,27 @@ Completion requires a separate decision against the current revision, with exact
 citations and a rationale when an operator decides. A receipt can prompt a question
 without proving membership. See [terminology](../TERMINOLOGY.md#identity-and-attribution).
 
+### Review a worker delivery and decide
+
+For a one-time goal, a named operator can start with `get_goal_tree` and
+`get_goal_work` to find the current criteria and exact artifact. After
+`read_work_artifact` returns the contents, `record_artifact_review` can save a
+free-form assessment, including any criteria the delivery missed. Harness records
+the worker's submitter attribution and the named operator's reviewer attribution.
+The review contributes no owner-confirmed events and leaves goal status unchanged.
+
+A read in the same run or from a previous run under the same numeric registration
+qualifies. Separate `operator call` invocations work. An identical review retry
+returns the original observation ID even after completion, subject to the same
+registration, revision and artifact checks. A completed or revoked goal rejects
+new assessments.
+
+When the operator judges the evidence sufficient and is asked to close the goal,
+it calls `complete_goal` with the current revision, the review's `evidence_id`
+in `evidence_ids`, and its rationale. A cited artifact review must match that
+revision. `get_goal_activity` and `get_run` retain the review and decision trail.
+See [worker handoff](worker-handoff.md#review-a-saved-delivery-from-its-goal).
+
 ### Plan with versioned skills
 
 Before each `operator ask` session and standalone named stdio connection, Harness imports the committed `skills/` tree

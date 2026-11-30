@@ -1,4 +1,4 @@
-"""Owner reports and the count-distinct-reported-dates assessment."""
+"""Goal observations and the count-distinct-reported-dates assessment."""
 
 import json
 import sqlite3
@@ -6,19 +6,31 @@ from datetime import UTC, datetime
 from typing import Literal, NotRequired, TypedDict
 
 from ..database import utc_timestamp
+from .activity import CallReference
 
 type EvidenceSource = Literal[
     "owner_confirmation",
     "owner_supplied_reference",
     "unattributed_confirmation",
     "unattributed_reference",
+    "artifact_review",
 ]
+
+
+class ArtifactReview(TypedDict):
+    artifact_id: int
+    sha256: str
+    attempt_id: str
+    worker_grant_id: int
+    reviewer_operator_id: int
+    content_read: CallReference
 
 
 class EvidenceStatement(TypedDict):
     evidence_kind: EvidenceSource
     evidence: str
     reported_date: NotRequired[str | None]
+    artifact_review: NotRequired[ArtifactReview]
 
 
 class Evidence(TypedDict):
@@ -33,6 +45,7 @@ class Evidence(TypedDict):
     submitted_by: int | None
     observed_by: int | None
     requested_by: int | None
+    artifact_review: NotRequired[ArtifactReview]
 
 
 class ReportedDay(TypedDict):
@@ -54,7 +67,7 @@ class DateAssessment(TypedDict):
 def evidence_record(row: sqlite3.Row) -> Evidence:
     payload: EvidenceStatement = json.loads(row["payload"])
     source = payload["evidence_kind"]
-    return Evidence(
+    record = Evidence(
         evidence_id=row["id"],
         goal_id=row["goal_id"],
         revision=row["revision"],
@@ -67,6 +80,9 @@ def evidence_record(row: sqlite3.Row) -> Evidence:
         observed_by=row["actor_user_id"] if source == "owner_confirmation" else None,
         requested_by=None,
     )
+    if source == "artifact_review":
+        record["artifact_review"] = payload["artifact_review"]
+    return record
 
 
 def goal_evidence(connection: sqlite3.Connection, goal_id: int) -> list[Evidence]:

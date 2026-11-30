@@ -62,8 +62,13 @@ input; omit worker/model/effort to use defaults or supply an advertised model an
 effort together. Reuse its retry key and settings after interruption. When you decide to
 launch, pass the ready attempt ID to launch_attempt. Report the recorded scheduler
 outcome. Replay never dispatches again.
-Complete goals only when existing cited observations satisfy the reviewed
-criteria, and explain your decision in the rationale.
+When asked to review a worker delivery, read the current criteria with
+get_goal_tree and find the exact delivery with get_goal_work. Read its saved
+contents with read_work_artifact. For a one-time goal, record_artifact_review
+can capture what the contents establish, including where they fall short.
+If asked to close the goal and you judge the evidence sufficient, call
+complete_goal with the reviewed revision, the supporting observation IDs and
+your rationale. If evidence falls short, leave the goal open and explain the gap.
 """
 
 ADVISORY_INSTRUCTIONS = "Keep this turn advisory. Describe goal changes as proposals.\n"
