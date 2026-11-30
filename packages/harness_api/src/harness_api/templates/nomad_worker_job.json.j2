@@ -7,6 +7,7 @@
     "TaskGroups": [{
       "Name": "workload",
       "Count": 1,
+      {% if node_id %}"Constraints": [{"LTarget": "${node.unique.id}", "Operand": "=", "RTarget": {{ node_id | tojson }}}],{% endif %}
       "RestartPolicy": {"Attempts": 0, "Mode": "fail"},
       "ReschedulePolicy": {"Attempts": 0, "Unlimited": false},
       "Disconnect": {"Replace": false, "LostAfter": 3600000000000, "Reconcile": "keep_original"},

@@ -1,6 +1,8 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from importlib.resources import files
+from threading import Barrier
 
 import pytest
 
@@ -163,3 +165,70 @@ def test_standalone_snapshot_initializes_workspace(tmp_path):
     assert (
         goals.complete_goal(goal["id"], 1, confirmation="Reviewed")["recorded_by"] == 1
     )
+
+
+def test_registration_is_idempotent_owner_scoped_and_never_revives_identity(tmp_path):
+    path = tmp_path / "workspace.sqlite3"
+    api = OperatorAPI(path)
+    first = api.register_operator("planner", mission="Plan goals")
+    assert OperatorAPI(path).register_operator("planner", mission="Plan goals") == first
+    assert api.list_operators() == [first]
+    with pytest.raises(AccountConflictError, match="mission"):
+        api.register_operator("planner", mission="Other mission")
+    other = UserAPI(path).create_user("other")
+    separate = api.register_operator("planner", other["id"], mission="Plan goals")
+    assert separate["id"] != first["id"]
+    removed = api.unregister_operator(first["id"])
+    replacement = api.register_operator("planner", mission="Plan goals")
+    assert replacement["id"] != first["id"]
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute(
+            "SELECT deleted_at FROM operators WHERE id = ?", (first["id"],)
+        ).fetchone() == (removed["deleted_at"],)
+    assert (
+        OperatorAPI(path).register_operator("planner", mission="Plan goals")
+        == replacement
+    )
+
+
+def test_concurrent_first_registration_retrieves_one_active_identity(tmp_path):
+    path = tmp_path / "concurrent.sqlite3"
+    ready = Barrier(4)
+
+    def register(_):
+        ready.wait(timeout=10)
+        return OperatorAPI(path).register_operator("planner", mission="Plan goals")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        records = list(pool.map(register, range(4)))
+    assert records == [records[0]] * 4
+    assert OperatorAPI(path).list_operators() == [records[0]]
+
+
+def test_legacy_duplicate_registrations_conflict_without_migrating_or_choosing_one(
+    tmp_path,
+):
+    path = tmp_path / "legacy.sqlite3"
+    api = OperatorAPI(path)
+    first = api.register_operator("planner")
+    with closing(sqlite3.connect(path, autocommit=True)) as db:
+        # This is the previous populated schema's index and allowed saved state.
+        db.executescript(
+            "DROP INDEX operators_by_registered_owner; CREATE INDEX operators_by_registered_owner ON operators(owner_user_id) WHERE deleted_at IS NULL;"
+        )
+        db.execute("INSERT INTO operators (owner_user_id, name) VALUES (1, 'planner')")
+        before = db.execute("SELECT * FROM operators ORDER BY id").fetchall()
+        index = db.execute(
+            "SELECT sql FROM sqlite_schema WHERE name = 'operators_by_registered_owner'"
+        ).fetchone()
+    with pytest.raises(AccountConflictError, match="multiple active registrations"):
+        OperatorAPI(path).register_operator("planner")
+    assert api.get_operator(first["id"]) == first
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT * FROM operators ORDER BY id").fetchall() == before
+        assert (
+            db.execute(
+                "SELECT sql FROM sqlite_schema WHERE name = 'operators_by_registered_owner'"
+            ).fetchone()
+            == index
+        )

@@ -37,6 +37,7 @@ def ready_launch(workspace, cluster, worker_inputs, tmp_path, request):
     runtime_dir.mkdir()
     for name in ("credential", "provider-key"):
         (runtime_dir / name).write_text("secret-not-a-reference")
+    work.grant_attempt(attempt["id"], "secret-not-a-reference")
     selection = replace(selection, attempt_id=attempt["id"])
     work.bind_attempt_execution(attempt["id"], backend.address, runtime.job_id)
     config = {
@@ -103,6 +104,17 @@ print(json.dumps(result))
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
+
+
+def test_admitted_launch_replay_recovers_after_worker_credential_revocation(
+    ready_launch, cluster
+):
+    _, goals, work, _, attempt, _, _, run = ready_launch
+    original = work.launch_attempt(attempt, call=call_for(goals, run, attempt))
+    work.revoke_attempt_grant(attempt)
+    replay = work.launch_attempt(attempt, call=call_for(goals, run, attempt))
+    assert replay["launch"] == original["launch"]
+    assert replay["recovered"] and len(cluster[2]) == 1
 
 
 def test_confirmed_collection_and_lost_mcp_reply_preserve_original(

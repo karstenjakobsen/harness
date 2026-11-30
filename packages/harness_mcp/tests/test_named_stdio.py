@@ -7,7 +7,13 @@ import pytest
 from launch_support import owner_command
 from test_list_goals import workspace_client
 
-from harness_api import DATABASE_PATH, OPERATOR_WRITE_TOOLS, GoalAPI
+from harness_api import (
+    DATABASE_PATH,
+    OPERATOR_WRITE_TOOLS,
+    GoalAPI,
+    OperatorAPI,
+    WorkAPI,
+)
 from harness_mcp.startup import operator_mcp_arguments
 
 
@@ -31,7 +37,7 @@ def assert_no_grants(workspace):
 @pytest.mark.anyio
 async def test_register_once_write_reconnect_revoke_without_grants(tmp_path):
     operator = owner_command(tmp_path, "register", "planner")
-    owner_goal = owner_command(tmp_path, "goal", "create", "--title", "Owner goal")
+    owner_goal = GoalAPI(tmp_path / DATABASE_PATH).create_goal("Owner goal")
     args = operator_mcp_arguments(workspace=tmp_path, operator_name="planner")[3:]
     api = GoalAPI(tmp_path / DATABASE_PATH)
     async with workspace_client(tmp_path, *args) as first:
@@ -89,7 +95,7 @@ async def test_register_once_write_reconnect_revoke_without_grants(tmp_path):
             "Cold reconnect: same operator, distinct run=2, saved tree retrieved; clean disconnect finished only run 2"
         )
         before = api.list_goals()
-        owner_command(tmp_path, "unregister", operator["id"])
+        OperatorAPI(tmp_path / DATABASE_PATH).unregister_operator(operator["id"])
         assert not set(OPERATOR_WRITE_TOOLS) & {
             t.name for t in (await first.list_tools()).tools
         }
@@ -156,7 +162,7 @@ async def test_advisory_discovery_and_direct_writes_remain_denied(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "selector", ["missing", "duplicate", "inactive", "mixed-grant", "mixed-run"]
+    "selector", ["missing", "inactive", "mixed-grant", "mixed-run"]
 )
 def test_named_stdio_rejects_invalid_identity_before_creating_run(tmp_path, selector):
     import subprocess
@@ -169,8 +175,6 @@ def test_named_stdio_rejects_invalid_identity_before_creating_run(tmp_path, sele
     name = "planner"
     if selector == "missing":
         name = "missing"
-    elif selector == "duplicate":
-        owner_command(tmp_path, "register", "planner")
     elif selector == "inactive":
         OperatorAPI(tmp_path / DATABASE_PATH).unregister_operator(operator["id"])
     elif selector == "mixed-grant":
@@ -203,16 +207,11 @@ def test_named_stdio_rejects_invalid_identity_before_creating_run(tmp_path, sele
 @pytest.mark.anyio
 async def test_named_completion_returns_operator_attribution_without_a_grant(tmp_path):
     operator = owner_command(tmp_path, "register", "reviewer")
-    goal = owner_command(tmp_path, "goal", "create", "--title", "Join library")
-    report = owner_command(
-        tmp_path,
-        "goal",
-        "observe",
+    goal = GoalAPI(tmp_path / DATABASE_PATH).create_goal("Join library")
+    report = GoalAPI(tmp_path / DATABASE_PATH).record_observation(
         goal["id"],
-        "--confirmation",
-        "My library membership is active",
-        "--retry-key",
-        "membership",
+        confirmation="My library membership is active",
+        retry_key="membership",
     )
     args = operator_mcp_arguments(workspace=tmp_path, operator_name="reviewer")[3:]
     api = GoalAPI(tmp_path / DATABASE_PATH)
@@ -235,3 +234,146 @@ async def test_named_completion_returns_operator_attribution_without_a_grant(tmp
         assert api.get_goal_history(goal["id"])[0]["evidence"] == [report]
         assert api.get_run(1)["calls"][0]["committed_event_id"] == decision["event_id"]
         assert_no_grants(tmp_path)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("authority", ["registered", "scoped"])
+async def test_delegation_discovery_revocation_and_regrant(tmp_path, authority):
+    path = tmp_path / DATABASE_PATH
+    api, work, operators = GoalAPI(path), WorkAPI(path), OperatorAPI(path)
+    operator = operators.register_operator("planner")
+    goal = api.create_goal("Write a report")
+    other = api.create_goal("Other goal")
+    grant = None
+    if authority == "scoped":
+        grant = work.grant_delegation(goal["id"], operator["id"])
+        run = api.start_run(delegation_grant_id=grant["id"])
+        args = ["--workspace", str(tmp_path), "--run-id", str(run["id"])]
+    else:
+        args = ["--workspace", str(tmp_path), "--operator", "planner"]
+    arguments = {
+        "goal_id": goal["id"],
+        "expected_revision": 1,
+        "brief": "Write report.txt and submit it.",
+        "workspace_input": {
+            "source_path": "/unavailable/repository",
+            "base_sha": "a" * 40,
+        },
+        "retry_key": "report",
+    }
+    async with workspace_client(tmp_path, *args) as session:
+        assert "delegate_work" in {t.name for t in (await session.list_tools()).tools}
+        result = await session.call_tool("delegate_work", arguments)
+        assert not result.isError, result.content
+        item = result.structuredContent
+        assert item["delegation_grant_id"] == (grant["id"] if grant else None)
+        assert item["source_path"] == arguments["workspace_input"]["source_path"]
+        run_id = item["committing_call"]["run_id"]
+        if grant:
+            denied = await session.call_tool(
+                "delegate_work", {**arguments, "goal_id": other["id"]}
+            )
+            assert denied.isError
+            work.withdraw_delegation(grant["id"])
+        else:
+            operators.unregister_operator(operator["id"])
+        assert "delegate_work" not in {
+            t.name for t in (await session.list_tools()).tools
+        }
+        assert (await session.call_tool("delegate_work", arguments)).isError
+        if grant:
+            replacement = work.grant_delegation(goal["id"], operator["id"])
+            fresh_run = api.start_run(delegation_grant_id=replacement["id"])
+            fresh_args = [
+                "--workspace",
+                str(tmp_path),
+                "--run-id",
+                str(fresh_run["id"]),
+            ]
+        else:
+            operators.register_operator("planner")
+            fresh_args = args
+        assert (await session.call_tool("delegate_work", arguments)).isError
+        calls = api.get_run(run_id)["calls"]
+        assert calls[0]["committed_work_item_id"] == item["id"]
+        for call in calls[1:]:
+            assert call["outcome"] == "denied"
+            assert (
+                call["committed_work_item_id"] is call["retrieved_work_item_id"] is None
+            )
+        assert work.list_work_items(goal["id"]) == [item]
+        assert work.list_work_items(other["id"]) == []
+    async with workspace_client(tmp_path, *fresh_args) as fresh:
+        result = await fresh.call_tool("delegate_work", arguments)
+        assert not result.isError and result.structuredContent["id"] != item["id"]
+    assert all(
+        work.list_attempts(i["id"]) == [] for i in work.list_work_items(goal["id"])
+    )
+    print(
+        f"Cold {authority} delegation: exact authority, out-of-scope denial where scoped, revocation, old-session regrant denial, fresh identity accepted; denied calls have zero item links."
+    )
+
+
+@pytest.mark.anyio
+async def test_delegation_advisory_and_malformed_inputs_are_denied(tmp_path):
+    path = tmp_path / DATABASE_PATH
+    api, work = GoalAPI(path), WorkAPI(path)
+    OperatorAPI(path).register_operator("planner")
+    goal = api.create_goal("Write a report")
+    arguments = {
+        "goal_id": goal["id"],
+        "expected_revision": 1,
+        "brief": "Write report.txt",
+        "workspace_input": {"source_path": None, "base_sha": None},
+        "retry_key": "report",
+    }
+    advisory = api.start_run()
+    for selection in ([], ["--run-id", str(advisory["id"])]):
+        async with workspace_client(
+            tmp_path, "--workspace", str(tmp_path), *selection
+        ) as session:
+            assert "delegate_work" not in {
+                t.name for t in (await session.list_tools()).tools
+            }
+            assert (await session.call_tool("delegate_work", arguments)).isError
+    async with workspace_client(
+        tmp_path, "--workspace", str(tmp_path), "--operator", "planner"
+    ) as session:
+        for changes in (
+            {"unexpected": True},
+            {"expected_revision": True},
+            {
+                "workspace_input": {
+                    "source_path": None,
+                    "base_sha": None,
+                    "unexpected": True,
+                }
+            },
+            {"workspace_input": {"source_path": None}},
+            {"workspace_input": {"source_path": "relative", "base_sha": "a" * 40}},
+            {"workspace_input": {"source_path": None, "base_sha": "a" * 40}},
+            {"workspace_input": '{"source_path":null,"base_sha":null}'},
+        ):
+            assert (
+                await session.call_tool("delegate_work", {**arguments, **changes})
+            ).isError
+    with closing(sqlite3.connect(path)) as db:
+        ids = [r[0] for r in db.execute("SELECT id FROM operator_runs ORDER BY id")]
+    for run_id in ids:
+        for call in api.get_run(run_id)["calls"]:
+            assert call["tool"] == "delegate_work" and call["outcome"] == "denied"
+            assert (
+                call["committed_work_item_id"] is call["retrieved_work_item_id"] is None
+            )
+    assert work.list_work_items(goal["id"]) == []
+    assert_no_grants(tmp_path)
+    async with workspace_client(
+        tmp_path, "--workspace", str(tmp_path), "--operator", "planner"
+    ) as session:
+        corrected = await session.call_tool("delegate_work", arguments)
+        assert not corrected.isError, corrected.content
+        item = corrected.structuredContent
+    assert work.list_work_items(goal["id"]) == [item]
+    saved = api.get_run(item["committing_call"]["run_id"])["calls"][0]
+    assert saved["committed_work_item_id"] == item["id"]
+    assert saved["retrieved_work_item_id"] is None

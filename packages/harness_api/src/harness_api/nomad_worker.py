@@ -61,6 +61,7 @@ class NomadWorkerRuntimeBinding:
     mcp_url: str
     auth: Literal["api-key", "auth-json"] = "auth-json"
     provider_variable: str | None = None
+    node_id: str | None = None
 
     def __post_init__(self) -> None:
         for label, value in (
@@ -70,6 +71,8 @@ class NomadWorkerRuntimeBinding:
             ("MCP endpoint", self.mcp_url),
         ):
             _text(value, label)
+        if self.node_id is not None:
+            _text(self.node_id, "Nomad client ID")
         if self.workspace_volume == self.runtime_volume:
             raise ValueError("Workspace and runtime volumes must be different.")
         if (
@@ -183,6 +186,7 @@ def render_nomad_worker_job(
     return json.loads(
         template.render(
             job_id=binding.job_id,
+            node_id=binding.node_id,
             user=binding.user,
             task_environment=task_environment,
             config={

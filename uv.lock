@@ -255,7 +255,7 @@ dependencies = [
     { name = "click" },
     { name = "harness-api" },
     { name = "harness-mcp" },
-    { name = "pydantic" },
+    { name = "mcp" },
 ]
 
 [package.metadata]
@@ -263,7 +263,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.1,<9" },
     { name = "harness-api", editable = "packages/harness_api" },
     { name = "harness-mcp", editable = "packages/harness_mcp" },
-    { name = "pydantic", specifier = ">=2,<3" },
+    { name = "mcp", specifier = ">=1.30,<2" },
 ]
 
 [[package]]

@@ -14,7 +14,8 @@ Implementation and cluster lifecycle acceptance leave an existing developer clus
 checkout untouched. Use a disposable checkout for lifecycle acceptance. Before startup,
 run `infra/nomad/cluster.sh assert-down` and check that ports 14646–14651 are free.
 If either prerequisite fails, report it and leave the existing cluster running;
-do not invoke teardown to make preflight pass. Only after successful preflight
+do not invoke teardown to make preflight pass. Also check port 14652 when
+acceptance runs `operator setup`. Only after successful preflight
 may an evidence run start its own cluster and register cleanup for its resources,
 including partial startup. After teardown, require `assert-down` again.
 
@@ -32,7 +33,7 @@ workloads. The server API is at `http://127.0.0.1:14646`. Reserve local ports
 ```sh
 make nomad-up       # Start the server, then the host client. Wait for Docker readiness.
 make test-nomad    # Starts or reuses the cluster and runs the real workload tests.
-make nomad-down    # Discard this local cluster, including its data volume/state.
+make nomad-down    # Discard the cluster state and local worker registry data.
 ```
 
 `make nomad-up` links a checkout-specific unit into the systemd user manager
@@ -42,6 +43,14 @@ prints the container ID for `docker logs` and the unit name for `journalctl --us
 After a server-only or partial startup, `make nomad-down` still attempts Compose
 cleanup if the systemd user session is unavailable. It returns a nonzero status
 and reports when client cleanup could not be verified.
+
+`operator setup` starts or reuses the cluster for the Harness checkout used for
+installation. If a different checkout owns the reserved ports, use that
+checkout's installed CLI. Setup also starts the checkout's worker image registry
+on loopback port 14652. It publishes digest-pinned images there and verifies that
+the local Docker Engine can pull them. `make nomad-down` also removes that registry's
+data volume. Workspace worker MCP services have their own lifecycle.
+See [worker runtime setup](worker-handoff.md#set-up-a-local-worker-runtime).
 
 In Python, construct `NomadBackend(address)` with an already-running cluster.
 `start(run_id, WorkloadSpec(image, argv))` accepts an image pinned by digest

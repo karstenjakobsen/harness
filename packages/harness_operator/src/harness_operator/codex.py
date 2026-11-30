@@ -7,12 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TextIO
 
-from pydantic import ConfigDict, TypeAdapter, with_config
-
 from harness_api import (
     DATABASE_PATH,
     GoalAPI,
-    GoalDefinition,
     read_skill_catalog,
 )
 from harness_mcp.startup import operator_mcp_arguments
@@ -53,9 +50,17 @@ Registration authorizes you to use the operator tools in this local workspace.
 Decide which tools to call from the user's request and the evidence. Save goals
 and draft children when requested; inspect the current revision before revising.
 Use a distinct retry key for each intended goal; reuse its key and inputs after
-uncertain delivery. Complete goals only when existing cited observations satisfy
-the reviewed criteria, and explain your decision in the rationale. Launch requires
-an owner-prepared attempt and usable runtime; replay never dispatches again.
+uncertain delivery. When work is useful, choose its scope and deliverable and use
+delegate_work against the current goal revision. Use a distinct key per intended
+brief and reuse its key and inputs after uncertain delivery. Workspace input is
+a request, not repository access authority. Delegation prepares no attempt.
+For a launch request, find the saved brief with get_goal_work. If it needs an
+attempt, prepare_attempt can stage empty workspace input on the configured worker
+runtime. Reuse its retry key and settings after interruption. When you decide to
+launch, pass the ready attempt ID to launch_attempt. Report the recorded scheduler
+outcome. Replay never dispatches again.
+Complete goals only when existing cited observations satisfy the reviewed
+criteria, and explain your decision in the rationale.
 """
 
 ADVISORY_INSTRUCTIONS = "Keep this turn advisory. Describe goal changes as proposals.\n"
@@ -112,46 +117,16 @@ how to proceed. Ask for clarification when needed. Report the saved goal ID and
 revision and describe the changed fields. A reply-only proposal has no saved revision.
 """
 
-DRAFT_INSTRUCTIONS = """\
-Draft a goal from the user's request. Keep the definition light and provisional.
-Decide duration and assessment type independently.
-Duration describes the kind of goal: one_time for a result verified once, or standing for ongoing maintenance.
-Use duration_days for the stated time window in whole days. For "track food for seven days", use 7.
-Leave duration_days null if the user has not specified a time window.
-Use target_distinct_dates for an explicit count of distinct dates confirmed by the owner.
-Use window_start (YYYY-MM-DD) for the stated start of a window with a duration.
-For seven distinct dates within fourteen days, set target_distinct_dates to 7 and duration_days to 14.
-Assessment is objective for a checkable result, judgment for human judgment, or mixed if both matter.
-Describe the desired outcome, what would count as success, and how to assess it when clear.
-Leave uncertain fields null. Ask one focused question if the goal needs clarification.
-Preserve the user's intent and leave review timing unspecified unless the user supplied it.
-Return a draft definition only. Do not carry out the goal or run checks.
-"""
-
-
-@with_config(ConfigDict(extra="forbid", strict=True))
-class GoalDraft(GoalDefinition):
-    title: str
-    clarification: str | None
-
-
-GOAL_DRAFT = TypeAdapter(GoalDraft)
-
 
 def exit_code(returncode: int) -> int:
     return returncode if returncode >= 0 else 128 - returncode
-
-
-def register_codex() -> int:
-    result = subprocess.run(["codex", "login", "--device-auth"], check=False)
-    return exit_code(result.returncode)
 
 
 def _run_codex(
     message: str,
     instructions: str,
     *,
-    schema: Path | None = None,
+    workspace: Path,
     trace: TextIO | None = None,
     reply_path: Path | None = None,
     completion_grant_id: int | None = None,
@@ -160,10 +135,9 @@ def _run_codex(
     run_id: int | None = None,
     launch_grant_id: int | None = None,
     launch_config: Path | None = None,
-    workspace: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     mcp_args = operator_mcp_arguments(
-        workspace=workspace or Path.cwd(),
+        workspace=workspace,
         run_id=run_id,
         completion_grant_id=completion_grant_id,
         definition_grant_id=definition_grant_id,
@@ -181,7 +155,7 @@ def _run_codex(
         "-c",
         f"mcp_servers.harness_mcp.args={json.dumps(mcp_args, ensure_ascii=False)}",
         "-c",
-        f"mcp_servers.harness_mcp.cwd={json.dumps(str(Path.cwd()), ensure_ascii=False)}",
+        f"mcp_servers.harness_mcp.cwd={json.dumps(str(workspace), ensure_ascii=False)}",
         "-c",
         "mcp_servers.harness_mcp.required=true",
         "--sandbox",
@@ -196,15 +170,14 @@ def _run_codex(
                 f'mcp_servers.harness_mcp.tools.{write_tool}.approval_mode="approve"',
             ]
         )
-    if schema is not None:
-        command.extend(["--output-schema", str(schema)])
     if reply_path is not None:
         command.extend(["--json", "--output-last-message", str(reply_path)])
     result = subprocess.run(
         [*command, "-"],
+        cwd=workspace,
         input=f"{instructions}\nUser message:\n{message}",
         encoding="utf-8",
-        stdout=subprocess.PIPE if schema is not None else trace,
+        stdout=trace,
         stderr=subprocess.PIPE,
         check=False,
     )
@@ -224,7 +197,8 @@ def ask_codex(
     workspace: Path | None = None,
     operator_name: str | None = None,
 ) -> int:
-    api = GoalAPI((workspace or Path.cwd()) / DATABASE_PATH)
+    workspace = (workspace or Path.cwd()).resolve()
+    api = GoalAPI(workspace / DATABASE_PATH)
     api.skills.import_catalog(read_skill_catalog())
     run = api.start_run(
         completion_grant_id,
@@ -284,12 +258,3 @@ def ask_codex(
         raise
     api.finish_run(run["id"], "succeeded" if result.returncode == 0 else "failed")
     return exit_code(result.returncode)
-
-
-def generate_goal_draft(message: str) -> GoalDraft:
-    with TemporaryDirectory(prefix="harness-goal-") as directory:
-        schema = Path(directory) / "draft.json"
-        schema.write_text(json.dumps(GOAL_DRAFT.json_schema()), encoding="utf-8")
-        result = _run_codex(message, DRAFT_INSTRUCTIONS, schema=schema)
-    result.check_returncode()
-    return GOAL_DRAFT.validate_json(result.stdout)

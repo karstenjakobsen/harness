@@ -20,34 +20,15 @@ from harness_api import (
 )
 
 from .codex import ask_codex as ask_codex
-from .codex import register_codex as register_codex
 from .commands.ask import ask
-from .commands.get import get_operator
-from .commands.goal import create_goal as create_goal
-from .commands.goal import goal
-from .commands.list import list_operators
+from .commands.call import call
 from .commands.register import register
-from .commands.run import run
-from .commands.unregister import unregister
-from .commands.user import user
-from .commands.work import work
+from .commands.setup import setup
 
 
-@click.group(
-    commands=[
-        ask,
-        get_operator,
-        goal,
-        list_operators,
-        register,
-        run,
-        unregister,
-        user,
-        work,
-    ]
-)
+@click.group(commands=[register, ask, call, setup])
 def cli() -> None:
-    """Ask Codex about goals and manage the current workspace."""
+    """Manage local Harness workspaces and operator sessions."""
 
 
 def main() -> int:

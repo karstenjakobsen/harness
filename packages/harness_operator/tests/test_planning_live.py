@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from harness_api import DATABASE_PATH, GoalAPI
+from harness_api import DATABASE_PATH, GoalAPI, WorkAPI
 
 REQUEST = (
     "I want a small Python hello-world script. Create and save a goal for it, "
@@ -73,28 +73,78 @@ def assert_hello_world_definition(goal):
 
 
 @pytest.mark.live
+def test_named_ask_saves_a_worker_brief_without_preparing_an_attempt(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    run = operator_cli(workspace)
+    planner = json.loads(run("register", "planner"))
+    goal = json.loads(
+        run(
+            "call",
+            "--operator",
+            "planner",
+            "create_goal",
+            "--json",
+            json.dumps({"title": "Write a Danish cities report", "retry_key": "goal"}),
+        )
+    )
+    trace = tmp_path / "delegate.jsonl"
+    reply = run(
+        "ask",
+        "--operator",
+        "planner",
+        "--trace-file",
+        trace,
+        f"For goal {goal['goal_id']}, delegate a brief for a worker to write report.txt "
+        "listing Copenhagen and Aarhus, one per line. Use empty workspace input. "
+        "Save the assignment and tell me its ID.",
+    )
+    work = WorkAPI(workspace / DATABASE_PATH)
+    [item] = work.list_work_items(goal["goal_id"])
+    assert item["operator_id"] == planner["id"] and item["goal_revision"] == 1
+    assert (
+        item["delegation_grant_id"] is item["source_path"] is item["base_sha"] is None
+    )
+    assert "report.txt" in item["brief"] and "Aarhus" in item["brief"]
+    assert [result for _, result in tool_results(trace, "delegate_work")] == [item]
+    assert re.search(rf"\b{item['id']}\b", reply), reply
+    assert work.list_attempts(item["id"]) == []
+    api = GoalAPI(workspace / DATABASE_PATH)
+    assert api.get_goal(goal["goal_id"])["status"] == "draft"
+    call = next(
+        c
+        for c in api.get_run(item["committing_call"]["run_id"])["calls"]
+        if c["sequence"] == item["committing_call"]["sequence"]
+    )
+    assert (
+        call["outcome"] == "returned" and call["committed_work_item_id"] == item["id"]
+    )
+    print(
+        f"Live named delegation: item={item['id']}, call={item['committing_call']}; zero attempts.\n{reply}"
+    )
+
+
+@pytest.mark.live
 def test_one_planning_conversation_saves_a_tree_a_fresh_session_retrieves(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     run = operator_cli(workspace)
     operator = json.loads(run("register", "planner"))
-    grant = json.loads(run("goal", "grant-planning", operator["id"]))
-    assert grant["action"] == "plan_goals" and grant["goal_id"] is None
     api = GoalAPI(workspace / DATABASE_PATH)
     assert api.list_goals() == []
 
     plan_trace = tmp_path / "plan.jsonl"
     reply = run(
         "ask",
-        "--definition-grant",
-        grant["id"],
+        "--operator",
+        "planner",
         "--trace-file",
         plan_trace,
         REQUEST,
     )
 
     (plan_run,) = [api.get_run(1)]
-    assert plan_run["definition_grant"] == grant
+    assert plan_run["definition_grant"] is None
     assert plan_run["operator_id"] == operator["id"]
     assert plan_run["outcome"] == "succeeded"
     commits = [c for c in plan_run["calls"] if c["committed_revision"]]
@@ -156,7 +206,7 @@ def test_one_planning_conversation_saves_a_tree_a_fresh_session_retrieves(tmp_pa
 
     print(f"\nPlanning reply\n{reply.strip()}\n\nAdvisory reply\n{answer.strip()}")
     print(
-        f"Grant {grant['id']} (plan_goals), operator {operator['id']}, run 1 → "
+        f"Named operator {operator['id']}, run 1 → "
         f"root {root_id}, {len(children)} draft child(ren); run 2 advisory read."
     )
     for goal_id, goal in tree.items():

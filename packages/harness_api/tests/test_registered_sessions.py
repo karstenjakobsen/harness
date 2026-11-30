@@ -48,9 +48,8 @@ def test_named_start_resolves_only_one_active_owner_registration(registered):
     assert api.start_run(operator_name="planner")["operator_id"] == operator["id"]
     with pytest.raises(GoalValidationError):
         api.start_run(operator_name="elsewhere")
-    operators.register_operator("planner")
-    with pytest.raises(GoalValidationError, match="exactly one"):
-        api.start_run(operator_name="planner")
+    assert operators.register_operator("planner") == operator
+    assert api.start_run(operator_name="planner")["operator_id"] == operator["id"]
     grant = api.grant_definition("create_goal", operator["id"])
     with pytest.raises(GoalValidationError):
         api.start_run(operator_name="planner", definition_grant_id=grant["id"])

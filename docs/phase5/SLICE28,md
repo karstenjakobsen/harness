@@ -1,0 +1,122 @@
+> Im starting a phase 5 talk about creating a new "operator setup" CLI commoand that prepeare the worker runtime json and buidls woekers, creates credentials key files from env vars etc. What do we need ? [https://github.com/karstenjakobsen/harness](https://github.com/karstenjakobsen/harness)
+
+I’d make `operator setup` the **one command that prepares a workspace to launch workers locally**. It should use the existing Nomad and worker infrastructure, create the missing runtime configuration, and leave the workspace ready for an operator to prepare and launch an attempt.
+
+This builds on the decisions we already made: **Kiro is the default**, the workspace defaults to the current directory, both worker images are built, and credentials come from environment variables.
+
+## Where the project is today
+
+The current [README](https://github.com/karstenjakobsen/harness/blob/main/README.md) and [Makefile](https://github.com/karstenjakobsen/harness/blob/main/Makefile) show that `make setup` currently installs Python dependencies only. The other pieces exist, but require manual work:
+
+- `make nomad-up` starts the local Nomad server and client.
+- The [worker handoff guide](https://github.com/karstenjakobsen/harness/blob/main/docs/worker-handoff.md) describes separate Codex and Kiro image builds.
+- The owner must manually create `.harness/worker-runtime.json`, credential files, directories, and start the worker MCP endpoint.
+- Once configured, the existing `prepare_attempt` and `launch_attempt` MCP tools handle the actual attempt.
+
+There is also an intentional contract change: [AGENTS.md](https://github.com/karstenjakobsen/harness/blob/main/AGENTS.md) currently limits the CLI to `register`, `ask`, and `call`. Phase 5 would add the owner-facing `setup` command and update that rule and the command catalog.
+
+## Proposed experience
+
+From the Harness checkout:
+
+```bash
+export KIRO_API_KEY="..."
+
+make setup
+operator setup
+```
+
+Or for Codex:
+
+```bash
+export OPENAI_API_KEY="..."
+
+operator setup --worker codex
+```
+
+My recommendation is that **`make setup` keeps installing the application**, then invokes `operator setup` so the original one-command experience still works. Direct `operator setup` would be useful when preparing another workspace:
+
+```bash
+operator setup --workspace /path/to/workspace
+```
+
+That requires the CLI to be installed already. `make setup` can bootstrap it first.
+
+## What `operator setup` should do
+
+1. **Check prerequisites.** Verify Linux, Docker and Compose, the systemd user session, required tools, workspace permissions, and the selected provider’s API key. Fail early with an actionable message. These are the prerequisites of the [existing local Nomad setup](https://github.com/karstenjakobsen/harness/blob/main/docs/local-nomad.md).
+
+2. **Start or reuse the local Nomad cluster.** Use the existing cluster scripts; wait for a healthy Docker-capable client and capture its full node ID. Do not tear down or replace an existing cluster.
+
+3. **Build both worker images.** Build Codex and Kiro, then ensure the local Nomad client can actually use the **digest-pinned image references** required by the current runtime. A local Docker image ID and a usable `repository@sha256:…` reference are not automatically the same thing, so this needs an end-to-end check and may require a local registry or another compatible delivery mechanism.
+
+4. **Create private provider credential files.**
+
+   ```text
+   <workspace>/.harness/credentials/kiro.key
+   <workspace>/.harness/credentials/codex.key
+   ```
+
+   Create the selected worker’s file from its environment variable; create the other when its variable is available. Use private directory/file permissions and never print the key. Kiro setup must fail if `KIRO_API_KEY` is missing; Codex setup must fail if its selected key is missing.
+
+5. **Prepare runtime directories.** Create separate private runtime and scratch roots under `.harness/`, with permissions compatible with the configured worker UID/GID and the Nomad client’s allowed host paths.
+
+6. **Start or reuse the worker MCP endpoint.** It must point at **the same workspace database** and be reachable from the Nomad allocation. The host’s `127.0.0.1` is not necessarily the worker container’s loopback, so the advertised URL needs to be checked from the worker’s network.
+
+7. **Write `.harness/worker-runtime.json`.** Populate the fields that the existing preparation flow expects: Nomad address, client node ID, selected worker, its digest-pinned image, UID:GID, worker-reachable MCP URL, `api-key` auth, provider key path, scratch root, and private runtime root.
+
+8. **Report readiness.** Print the workspace, selected worker, Nomad node, MCP address, image references, and runtime configuration path—never credential contents. If anything failed, return a nonzero exit code and explain what remains incomplete.
+
+The worker MCP endpoint is separate from the operator MCP connection and currently uses **per-attempt credentials**. The setup should automate the endpoint without removing that existing worker authentication boundary.
+
+## Decisions worth settling for Phase 5
+
+| Decision | My proposed default |
+|---|---|
+| **Rerunning setup** | Reuse healthy services and existing workspace data. Do not reset the database, stop jobs, or tear down Nomad. |
+| **Existing configuration** | Preserve a hand-edited runtime file by default; report differences and require an explicit option to replace it. |
+| **Credential rotation** | If an environment key differs from the existing selected key, report the conflict and provide an explicit replacement option. |
+| **Service lifecycle** | Give the worker MCP process a managed lifecycle so it survives the command exiting and can be identified and reused on the next run. |
+| **Port conflicts** | Fail clearly if a port belongs to something else; do not assume an existing listener is the correct workspace’s service. |
+| **Switching workers** | `operator setup --worker codex` updates the selected runtime only through an explicit configuration change; the existing runtime currently describes **one worker/image at a time**. |
+
+One detail needs defining in the implementation: **where the worker MCP service runs and how it is managed**. The existing Nomad client uses a systemd user service, so a workspace-specific user service is a reasonable starting point, provided it correctly distinguishes workspaces and verifies the process it reuses.
+
+## Acceptance criteria
+
+I’d consider this slice complete when, on a supported dev machine:
+
+- A fresh workspace with `KIRO_API_KEY` can run `make setup` and receive a valid Kiro runtime with both images available to Nomad.
+- A Codex setup works with its selected key.
+- A registered operator can delegate an empty-input brief, prepare an attempt, and launch a worker that reaches MCP and submits a result.
+- Running setup again preserves existing goals, attempts, credentials, and running workloads.
+- Missing keys, unavailable Docker/Nomad, conflicting ports, image-resolution problems, and unreachable MCP produce clear failures.
+- An existing manually configured workspace is not silently overwritten.
+
+The decisive test is the **real worker handoff**, because a valid JSON file and a successful image build alone do not prove that Nomad can start the image or that the worker can reach the correct MCP server.
+
+> then lets rename the make commad to "make install" and then use "operator setup"
+
+Agreed. Let’s separate installation from workspace setup:
+
+```bash
+make install
+operator setup
+```
+
+- **`make install`** installs the locked Python dependencies and makes the `operator` CLI available. It does not start Nomad or configure a workspace.
+- **`operator setup`** prepares the current workspace: validates prerequisites and the selected API key, starts or reuses Nomad and worker MCP, builds both worker images, creates credentials and runtime directories, and writes `.harness/worker-runtime.json`.
+
+Kiro remains the default; Codex can be selected explicitly:
+
+```bash
+operator setup --worker codex
+```
+
+For another workspace:
+
+```bash
+operator setup --workspace /path/to/workspace
+```
+
+We’ll also need to rename existing `make setup` references in documentation, scripts, and tests to `make install`, while keeping the existing data and services safe when `operator setup` is rerun.

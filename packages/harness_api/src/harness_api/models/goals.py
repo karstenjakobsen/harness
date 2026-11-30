@@ -813,9 +813,11 @@ class GoalAPI(WorkspaceDatabase):
         action = self.get_run_write_action(run_id)
         if action == "registered":
             return OPERATOR_WRITE_TOOLS
-        if action in DEFINITION_ACTION_TOOLS:
-            return DEFINITION_ACTION_TOOLS[action]
-        return (action,) if action is not None else ()
+        if action is None:
+            return ()
+        if action in ("complete_goal", "delegate_work", "launch_attempt"):
+            return (action,)
+        return DEFINITION_ACTION_TOOLS[action]
 
     def get_run(self, run_id: int, *, call: CallReference | None = None) -> OperatorRun:
         _validate_positive_integer(run_id, "Run ID")
@@ -855,6 +857,7 @@ class GoalAPI(WorkspaceDatabase):
         target_skill_id: str | None = None,
         target_attempt_id: str | None = None,
         target_artifact_id: int | None = None,
+        target_work_item_id: int | None = None,
     ) -> CallReference:
         _validate_positive_integer(run_id, "Run ID")
         if tool not in get_args(HarnessTool.__value__):
@@ -864,6 +867,12 @@ class GoalAPI(WorkspaceDatabase):
             or not isinstance(target_attempt_id, str)
         ):
             raise GoalValidationError("Only attempt tools can request an attempt ID.")
+        if target_work_item_id is not None:
+            _validate_positive_integer(target_work_item_id, "Target work item ID")
+            if tool != "prepare_attempt":
+                raise GoalValidationError(
+                    "Only prepare_attempt can request a work item ID."
+                )
         if target_artifact_id is not None:
             _validate_positive_integer(target_artifact_id, "Target artifact ID")
             if tool != "read_work_artifact":
@@ -898,7 +907,7 @@ class GoalAPI(WorkspaceDatabase):
                 """
                 INSERT INTO run_calls (
                     run_id, sequence, tool, target_goal_id, target_revision, target_run_id, target_skill_id, target_attempt_id, target_artifact_id, resolved_artifact_id, resolved_attempt_id,
-                    started_at, resolved_goal_id
+                    started_at, resolved_goal_id, target_work_item_id
                 ) VALUES (
                     :run_id, :sequence, :tool, :target_goal_id, :target_revision, :target_run_id, :target_skill_id, :target_attempt_id, :target_artifact_id,
                     (SELECT artifact.id FROM work_artifacts AS artifact
@@ -913,7 +922,8 @@ class GoalAPI(WorkspaceDatabase):
                        AND goal.owner_user_id = :owner AND goal.deleted_at IS NULL),
                     :started_at,
                     (SELECT id FROM goals WHERE id = :target_goal_id
-                        AND owner_user_id = :owner AND deleted_at IS NULL)
+                        AND owner_user_id = :owner AND deleted_at IS NULL),
+                    :target_work_item_id
                 )
                 """,
                 {
@@ -921,6 +931,7 @@ class GoalAPI(WorkspaceDatabase):
                     "sequence": sequence,
                     "tool": tool,
                     "target_artifact_id": target_artifact_id,
+                    "target_work_item_id": target_work_item_id,
                     "target_attempt_id": target_attempt_id,
                     "target_goal_id": target_goal_id,
                     "target_revision": target_revision,
@@ -944,6 +955,7 @@ class GoalAPI(WorkspaceDatabase):
         returned_skills: list[SkillReference] | None = None,
         returned_work_item_id: int | None = None,
         returned_launch: dict | None = None,
+        returned_preparation_id: str | None = None,
         returned_work_read: dict | None = None,
     ) -> None:
         result_count = sum(
@@ -954,6 +966,7 @@ class GoalAPI(WorkspaceDatabase):
                 returned_skills,
                 returned_work_item_id,
                 returned_launch,
+                returned_preparation_id,
                 returned_work_read,
             )
         )
@@ -1001,6 +1014,22 @@ class GoalAPI(WorkspaceDatabase):
                 ):
                     raise GoalValidationError(
                         "The result must match the call's saved work read."
+                    )
+            elif returned_preparation_id is not None:
+                saved = connection.execute(
+                    """SELECT attempt.attempt_key FROM run_call_preparations AS link
+                       JOIN attempt_preparations AS prep ON prep.attempt_id = link.attempt_id
+                       JOIN work_attempts AS attempt ON attempt.id = link.attempt_id
+                       WHERE link.run_id = ? AND link.sequence = ? AND prep.ready_at IS NOT NULL""",
+                    (call["run_id"], call["sequence"]),
+                ).fetchone()
+                if (
+                    attempt["tool"] != "prepare_attempt"
+                    or saved is None
+                    or saved[0] != returned_preparation_id
+                ):
+                    raise GoalValidationError(
+                        "The result must reference this call's ready preparation."
                     )
             elif returned_launch is not None:
                 saved = connection.execute(
@@ -1150,6 +1179,7 @@ class GoalAPI(WorkspaceDatabase):
     ) -> None:
         if attempt["tool"] in (
             "delegate_work",
+            "prepare_attempt",
             "list_skills",
             "read_skill",
             "get_goal_activity",

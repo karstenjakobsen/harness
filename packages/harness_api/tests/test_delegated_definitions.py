@@ -519,6 +519,7 @@ def test_planning_grant_saves_a_tree_and_continues_in_a_later_session(workspace)
     }
     run = api.start_run(definition_grant_id=grant["id"])["id"]
     assert api.get_run_write_action(run) == "plan_goals"
+    assert api.get_run_write_tools(run) == ("create_goal", "create_subgoal")
 
     alone = plan_root(api, run, "alone", "Single goal")
     root = plan_root(api, run)

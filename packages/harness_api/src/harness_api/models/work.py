@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import stat
 from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from hashlib import sha256
@@ -15,6 +15,7 @@ from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, NotRequired, TypedDict, cast
 from urllib.error import HTTPError
+from uuid import uuid4
 
 from ..database import (
     ADMIN_USER_ID,
@@ -34,6 +35,7 @@ from .activity import (
 from .goals import Goal, GoalAPI
 from .launch import (
     AttemptLaunch,
+    AttemptPreparation,
     LaunchGrant,
     LaunchPreparationError,
     LaunchResult,
@@ -80,7 +82,7 @@ class WorkItem(TypedDict):
     source_path: str | None
     base_sha: str | None
     created_at: str
-    delegation_grant_id: NotRequired[int]
+    delegation_grant_id: NotRequired[int | None]
     committing_call: NotRequired[CallReference]
 
 
@@ -141,6 +143,8 @@ class WorkReviewAttempt(TypedDict):
     work_item_id: int
     created_at: str
     artifact: WorkArtifact | None
+    preparation: NotRequired[AttemptPreparation]
+    launch: NotRequired[AttemptLaunch]
 
 
 class WorkReviewItem(TypedDict):
@@ -151,6 +155,10 @@ class WorkReviewItem(TypedDict):
     brief: str
     skills: list[SkillReference]
     created_at: str
+    source_path: str | None
+    base_sha: str | None
+    delegation_grant_id: NotRequired[int | None]
+    committing_call: NotRequired[CallReference]
     attempts: list[WorkReviewAttempt]
 
 
@@ -270,6 +278,20 @@ def _credential_hash(credential: str) -> str:
     if not isinstance(credential, str) or not credential or len(credential) > 4096:
         raise WorkAuthorizationError("A valid attempt credential is required.")
     return sha256(credential.encode("utf-8")).hexdigest()
+
+
+def _staged_credential_digest(runtime_path: str) -> str | None:
+    path = Path(runtime_path) / "credential"
+    try:
+        if path.is_file():
+            with path.open("rb") as stream:
+                contents = stream.read(4098)
+            if len(contents) < 4098:
+                # The worker bootstrap reads this file through shell command substitution.
+                return _credential_hash(contents.rstrip(b"\n").decode("utf-8"))
+    except OSError, UnicodeError, WorkAuthorizationError:
+        pass
+    return None
 
 
 def _relative_path(value: str) -> str:
@@ -470,6 +492,13 @@ class WorkAPI(WorkspaceDatabase):
                     (item["id"],),
                 ):
                     record = self._attempt(db, attempt["attempt_key"])
+                    row_id = self._attempt_row_id(db, record["id"])
+                    preparation = self._preparation(db, row_id)
+                    launch = (
+                        self._launch_record(db, record["id"])
+                        if preparation is not None
+                        else None
+                    )
                     attempts.append(
                         WorkReviewAttempt(
                             id=record["id"],
@@ -478,6 +507,20 @@ class WorkAPI(WorkspaceDatabase):
                             artifact=self._artifact(db, record["artifact_id"])
                             if record["artifact_id"] is not None
                             else None,
+                            **(
+                                {
+                                    "preparation": self._preparation_result(
+                                        preparation, record
+                                    )
+                                }
+                                if preparation is not None
+                                else {}
+                            ),
+                            **(
+                                {"launch": launch}
+                                if preparation is not None and launch is not None
+                                else {}
+                            ),
                         )
                     )
                 items.append(
@@ -489,9 +532,14 @@ class WorkAPI(WorkspaceDatabase):
                         brief=item["brief"],
                         skills=item["skills"],
                         created_at=item["created_at"],
+                        source_path=item["source_path"],
+                        base_sha=item["base_sha"],
                         attempts=attempts,
                     )
                 )
+                if "committing_call" in item:
+                    items[-1]["committing_call"] = item["committing_call"]
+                    items[-1]["delegation_grant_id"] = item["delegation_grant_id"]
             result = GoalWork(goal_id=goal_id, current_revision=revision, items=items)
             self._save_review(db, call, goal_id, result)
             return result
@@ -634,6 +682,238 @@ class WorkAPI(WorkspaceDatabase):
             self._attempt(db, attempt_id)
             return self._launch_record(db, attempt_id)
 
+    @staticmethod
+    def _preparation(db: sqlite3.Connection, row_id: int) -> sqlite3.Row | None:
+        return db.execute(
+            "SELECT * FROM attempt_preparations WHERE attempt_id = ?", (row_id,)
+        ).fetchone()
+
+    @staticmethod
+    def _preparation_result(
+        row: sqlite3.Row, attempt: WorkAttempt
+    ) -> AttemptPreparation:
+        return AttemptPreparation(
+            attempt_id=attempt["id"],
+            work_item_id=attempt["work_item_id"],
+            operator_id=row["operator_id"],
+            originating_call=CallReference(
+                run_id=row["run_id"], sequence=row["sequence"]
+            ),
+            ready_at=row["ready_at"],
+            ready_call=CallReference(
+                run_id=row["ready_run_id"], sequence=row["ready_sequence"]
+            )
+            if row["ready_at"] is not None
+            else None,
+        )
+
+    def configured_worker(self) -> Literal["codex", "kiro"] | None:
+        """Expose just the configured worker kind for operator tool discovery."""
+        from ..worker_runtime import WorkerRuntime
+
+        try:
+            worker = WorkerRuntime.read(
+                self._path.parent / "worker-runtime.json"
+            ).worker
+        except LaunchPreparationError:
+            return None
+        return worker if worker in ("codex", "kiro") else None
+
+    def _preparation_authority(
+        self, db: sqlite3.Connection, call: CallReference, work_item_id: int
+    ) -> int:
+        context = GoalAPI._open_tool_call(db, call)
+        operator_id = context["standing_operator_id"]
+        if (
+            context["tool"] != "prepare_attempt"
+            or context["target_work_item_id"] != work_item_id
+            or context["run_outcome"] != "unfinished"
+            or not active_registration(db, operator_id, ADMIN_USER_ID)
+        ):
+            raise WorkAuthorizationError(
+                "Preparation requires an active named registration and matching call."
+            )
+        item = self._item(db, work_item_id)
+        self._valid_binding(db, item)
+        if item["source_path"] is not None:
+            raise WorkValidationError(
+                "Repository workspace input is unsupported for operator preparation."
+            )
+        return cast(int, operator_id)
+
+    def prepare_attempt(
+        self,
+        work_item_id: int,
+        worker: str,
+        model: str,
+        effort: str,
+        retry_key: str,
+        *,
+        call: CallReference,
+    ) -> AttemptPreparation:
+        """Reserve, provision and publish one ready attempt under standing authority."""
+        from ..worker_runtime import WorkerRuntime
+
+        if type(work_item_id) is not int or not 0 < work_item_id < 2**63:
+            raise WorkValidationError("A positive work item ID is required.")
+        if (
+            not isinstance(retry_key, str)
+            or not retry_key.strip()
+            or len(retry_key) > 256
+        ):
+            raise WorkValidationError(
+                "A nonempty preparation retry key of at most 256 characters is required."
+            )
+        with self._connection("ro") as db:
+            db.execute("BEGIN")
+            self._preparation_authority(db, call, work_item_id)
+        runtime = WorkerRuntime.read(self._path.parent / "worker-runtime.json")
+        configuration = json.dumps(asdict(runtime), sort_keys=True)
+        # Plan before reserving so invalid input cannot create an attempt.
+        planned = runtime.plan(f"harness-{uuid4().hex}", worker, model, effort)
+        with self._write() as db:
+            operator_id = self._preparation_authority(db, call, work_item_id)
+            row = db.execute(
+                """SELECT prep.*, attempt.attempt_key, attempt.work_item_id
+                   FROM attempt_preparations AS prep JOIN work_attempts AS attempt
+                     ON attempt.id = prep.attempt_id
+                   WHERE prep.operator_id = ? AND prep.retry_key = ?""",
+                (operator_id, retry_key),
+            ).fetchone()
+            if row is None:
+                if db.execute(
+                    "SELECT 1 FROM attempt_preparations WHERE run_id = ? AND sequence = ?",
+                    (call["run_id"], call["sequence"]),
+                ).fetchone():
+                    raise WorkConflictError(
+                        "This call already reserved a different attempt."
+                    )
+                attempt_id = planned.selection["attempt_id"]
+                for existing in db.execute(
+                    "SELECT scratch_path FROM work_attempts WHERE scratch_path IS NOT NULL"
+                ):
+                    scratch = Path(planned.workspace_path)
+                    other = Path(existing["scratch_path"])
+                    if scratch.is_relative_to(other) or other.is_relative_to(scratch):
+                        raise WorkConflictError("Attempt scratch paths cannot overlap.")
+                row_id = db.execute(
+                    """INSERT INTO work_attempts(attempt_key,work_item_id,created_at,scratch_path)
+                       VALUES (?,?,?,?) RETURNING id""",
+                    (attempt_id, work_item_id, utc_timestamp(), planned.workspace_path),
+                ).fetchone()[0]
+                db.execute(
+                    """INSERT INTO attempt_preparations
+                       (attempt_id,operator_id,retry_key,configuration,prepared,run_id,sequence)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (
+                        row_id,
+                        operator_id,
+                        retry_key,
+                        configuration,
+                        json.dumps(asdict(planned)),
+                        call["run_id"],
+                        call["sequence"],
+                    ),
+                )
+                db.execute(
+                    """INSERT INTO work_attempt_executions(attempt_id,nomad_address,job_key,bound_at)
+                       VALUES (?,?,?,?)""",
+                    (
+                        row_id,
+                        runtime.nomad_address,
+                        planned.runtime["job_id"],
+                        utc_timestamp(),
+                    ),
+                )
+                preparation = planned
+            else:
+                row_id, attempt_id = row["attempt_id"], row["attempt_key"]
+                preparation = PreparedLaunch(**json.loads(row["prepared"]))
+                if row["configuration"] != configuration:
+                    raise WorkConflictError(
+                        "Configured runtime or Nomad destination differs from the reserved preparation."
+                    )
+                if row["work_item_id"] != work_item_id or any(
+                    preparation.selection[key] != planned.selection[key]
+                    for key in ("worker", "model", "effort")
+                ):
+                    raise WorkConflictError(
+                        "Retry key already belongs to a different preparation request."
+                    )
+            db.execute(
+                """INSERT INTO run_call_preparations(run_id,sequence,attempt_id)
+                   VALUES (?,?,?) ON CONFLICT DO NOTHING""",
+                (call["run_id"], call["sequence"], row_id),
+            )
+            if (
+                db.execute(
+                    "SELECT attempt_id FROM run_call_preparations WHERE run_id = ? AND sequence = ?",
+                    (call["run_id"], call["sequence"]),
+                ).fetchone()[0]
+                != row_id
+            ):
+                raise WorkConflictError(
+                    "This call already links a different preparation."
+                )
+
+        provision_lock = (
+            runtime.lock(preparation)
+            if row is None or row["ready_at"] is None
+            else nullcontext()
+        )
+        with provision_lock:
+            with self._connection("ro") as db:
+                db.execute("BEGIN")
+                self._preparation_authority(db, call, work_item_id)
+                row = self._preparation(db, row_id)
+                attempt = self._attempt(db, attempt_id)
+                if attempt["scratch_cleaned_at"] is not None:
+                    raise WorkConflictError("A cleaned attempt cannot be prepared.")
+                binding = self._execution_binding(db, attempt_id)
+            if row["ready_at"] is not None:
+                digest = _staged_credential_digest(preparation.runtime_path)
+                with self._write() as db:
+                    self._preparation_authority(db, call, work_item_id)
+                    self._require_credential_grant(db, row_id, digest)
+                    return self._preparation_result(row, attempt)
+
+            credential = runtime.provision(preparation)
+            preparation.effective(attempt, binding)
+            with self._write() as db:
+                self._preparation_authority(db, call, work_item_id)
+                attempt = self._attempt(db, attempt_id)
+                if attempt["scratch_cleaned_at"] is not None:
+                    raise WorkConflictError("A cleaned attempt cannot be prepared.")
+                self._grant_credential(
+                    db, attempt_id, row_id, _credential_hash(credential)
+                )
+                row = db.execute(
+                    """UPDATE attempt_preparations SET ready_at = ?, ready_run_id = ?, ready_sequence = ?
+                       WHERE attempt_id = ? RETURNING *""",
+                    (utc_timestamp(), call["run_id"], call["sequence"], row_id),
+                ).fetchone()
+                return self._preparation_result(row, attempt)
+
+    @staticmethod
+    def _launch_authority(
+        db: sqlite3.Connection, call: CallReference, attempt_id: str
+    ) -> int | None:
+        context = GoalAPI._open_tool_call(db, call)
+        standing = active_registration(
+            db, context["standing_operator_id"], ADMIN_USER_ID
+        )
+        grant = active_launch_grant(db, context["launch_grant_id"], ADMIN_USER_ID)
+        if (
+            context["tool"] != "launch_attempt"
+            or context["target_attempt_id"] != attempt_id
+            or context["run_outcome"] != "unfinished"
+            or (not standing and (grant is None or grant["attempt_id"] != attempt_id))
+        ):
+            raise WorkAuthorizationError(
+                "This recorded call requires active registration or the exact active attempt launch grant."
+            )
+        return grant["id"] if grant is not None else None
+
     def launch_attempt(self, attempt_id: str, *, call: CallReference) -> LaunchResult:
         """Admit at most one dispatch; authorized replay is strictly read-only at Nomad.
 
@@ -648,35 +928,53 @@ class WorkAPI(WorkspaceDatabase):
         )
         from ..nomad_worker import NomadWorkerAttempt, NomadWorkerRuntimeBinding
 
-        with self._write() as db:
-            context = GoalAPI._open_tool_call(db, call)
-            standing = active_registration(
-                db, context["standing_operator_id"], ADMIN_USER_ID
-            )
-            grant = active_launch_grant(db, context["launch_grant_id"], ADMIN_USER_ID)
-            if (
-                context["tool"] != "launch_attempt"
-                or context["target_attempt_id"] != attempt_id
-                or context["run_outcome"] != "unfinished"
-                or (
-                    not standing
-                    and (grant is None or grant["attempt_id"] != attempt_id)
-                )
-            ):
-                raise WorkAuthorizationError(
-                    "This recorded call requires active registration or the exact active attempt launch grant."
-                )
-            grant_id = grant["id"] if grant is not None else None
+        with self._connection("ro") as db:
+            db.execute("BEGIN")
+            self._launch_authority(db, call, attempt_id)
             attempt = self._attempt(db, attempt_id)
             self._valid_binding(db, self._item(db, attempt["work_item_id"]))
-            binding = self._execution_binding(db, attempt_id)
-            preparation = self._launch_configuration.get(attempt_id)
-            if binding is None or not isinstance(preparation, PreparedLaunch):
-                raise LaunchPreparationError(
-                    "Save an execution binding and configure complete prepared inputs for this attempt."
-                )
-            effective = preparation.effective(attempt, binding)
             row_id = self._attempt_row_id(db, attempt_id)
+            managed = self._preparation(db, row_id)
+            binding = self._execution_binding(db, attempt_id)
+            admitted = db.execute(
+                "SELECT 1 FROM attempt_launches WHERE attempt_id = ?", (row_id,)
+            ).fetchone()
+        preparation = self._launch_configuration.get(attempt_id)
+        if managed is not None:
+            if managed["ready_at"] is None:
+                raise LaunchPreparationError(
+                    "This attempt has not finished preparation."
+                )
+            from ..worker_runtime import WorkerRuntime
+
+            runtime = WorkerRuntime.read(self._path.parent / "worker-runtime.json")
+            if json.loads(managed["configuration"]) != asdict(runtime):
+                raise WorkConflictError(
+                    "Configured runtime or Nomad destination differs from the saved preparation."
+                )
+            preparation = PreparedLaunch(**json.loads(managed["prepared"]))
+        if binding is None or not isinstance(preparation, PreparedLaunch):
+            raise LaunchPreparationError(
+                "Save an execution binding and configure complete prepared inputs for this attempt."
+            )
+        effective = preparation.effective(attempt, binding)
+        frozen = json.loads(effective)
+        digest = (
+            _staged_credential_digest(frozen["runtime_path"])
+            if admitted is None
+            else None
+        )
+        with self._write() as db:
+            grant_id = self._launch_authority(db, call, attempt_id)
+            current = self._attempt(db, attempt_id)
+            self._valid_binding(db, self._item(db, current["work_item_id"]))
+            if (
+                current["scratch_cleaned_at"] is not None
+                or current["scratch_path"] != attempt["scratch_path"]
+            ):
+                raise LaunchPreparationError(
+                    "The prepared scratch directory is unavailable."
+                )
             previous = db.execute(
                 "SELECT * FROM attempt_launches WHERE attempt_id = ?", (row_id,)
             ).fetchone()
@@ -686,6 +984,7 @@ class WorkAPI(WorkspaceDatabase):
                 )
             dispatch = previous is None
             if dispatch:
+                self._require_credential_grant(db, row_id, digest)
                 db.execute(
                     "INSERT INTO attempt_launches(attempt_id,grant_id,run_id,sequence,prepared,admitted_at) VALUES (?,?,?,?,?,?)",
                     (
@@ -721,7 +1020,6 @@ class WorkAPI(WorkspaceDatabase):
         # SQLite and Nomad cannot commit atomically. Only this admission's winner
         # may enter the create-capable backend, even after a crash or collection.
         # Use the committed snapshot, never mutable caller-owned dictionaries.
-        frozen = json.loads(effective)
         selection = NomadWorkerAttempt(**frozen["selection"])
         runtime = NomadWorkerRuntimeBinding(**frozen["runtime"])
         backend = NomadBackend(binding["nomad_address"])
@@ -1085,7 +1383,7 @@ class WorkAPI(WorkspaceDatabase):
         ).hexdigest()
         with self._write() as db:
             attempt = db.execute(
-                """SELECT call.*, run.delegation_grant_id, run.outcome AS run_outcome
+                """SELECT call.*, run.delegation_grant_id, run.standing_operator_id, run.outcome AS run_outcome
                    FROM run_calls AS call JOIN operator_runs AS run ON run.id = call.run_id
                    WHERE call.run_id = ? AND call.sequence = ? AND run.owner_user_id = ?""",
                 (call["run_id"], call["sequence"], ADMIN_USER_ID),
@@ -1098,16 +1396,27 @@ class WorkAPI(WorkspaceDatabase):
                 or attempt["target_goal_id"] != goal_id
                 or attempt["target_revision"] != expected_revision
                 or attempt["target_run_id"] is not None
-                or attempt["delegation_grant_id"] is None
             ):
                 raise WorkAuthorizationError(
                     "The recorded call does not authorize this delegation."
                 )
-            grant = self._delegation_grant(db, attempt["delegation_grant_id"])
-            if grant["goal_id"] != goal_id:
-                raise WorkAuthorizationError(
-                    "The delegation grant does not cover this goal."
-                )
+            grant_id = attempt["delegation_grant_id"]
+            standing_operator_id = attempt["standing_operator_id"]
+            if standing_operator_id is not None:
+                if not active_registration(db, standing_operator_id, ADMIN_USER_ID):
+                    raise WorkAuthorizationError(
+                        "The operator registration is inactive."
+                    )
+                operator_id = standing_operator_id
+            elif grant_id is not None:
+                grant = self._delegation_grant(db, grant_id)
+                if grant["goal_id"] != goal_id:
+                    raise WorkAuthorizationError(
+                        "The delegation grant does not cover this goal."
+                    )
+                operator_id = grant["operator_id"]
+            else:
+                raise WorkAuthorizationError("Delegation authority is required.")
             if (
                 db.execute(
                     "SELECT 1 FROM run_call_work_items WHERE run_id = ? AND sequence = ?",
@@ -1119,13 +1428,12 @@ class WorkAPI(WorkspaceDatabase):
                     "This call already saved a work result. Use a new call to retry."
                 )
             prior = db.execute(
-                "SELECT work_item_id, fingerprint FROM work_delegations WHERE grant_id = ? AND retry_key = ?",
-                (grant["id"], retry_key),
+                """SELECT work_item_id, fingerprint FROM work_delegations
+                   WHERE grant_id IS ? AND operator_id IS ? AND retry_key = ?""",
+                (grant_id, standing_operator_id, retry_key),
             ).fetchone()
             if prior is not None:
-                self._validate_work_target(
-                    db, goal_id, expected_revision, grant["operator_id"]
-                )
+                self._validate_work_target(db, goal_id, expected_revision, operator_id)
                 if prior["fingerprint"] != fingerprint:
                     raise WorkConflictError(
                         "This retry key identifies different work inputs."
@@ -1136,15 +1444,15 @@ class WorkAPI(WorkspaceDatabase):
                     db,
                     goal_id,
                     expected_revision,
-                    grant["operator_id"],
+                    operator_id,
                     brief,
                     source_path=source_path,
                     base_sha=base_sha,
                 )
                 item_id, kind = item["id"], "committed"
                 db.execute(
-                    "INSERT INTO work_delegations(work_item_id,grant_id,retry_key,fingerprint) VALUES (?,?,?,?)",
-                    (item_id, grant["id"], retry_key, fingerprint),
+                    "INSERT INTO work_delegations(work_item_id,grant_id,operator_id,retry_key,fingerprint) VALUES (?,?,?,?,?)",
+                    (item_id, grant_id, standing_operator_id, retry_key, fingerprint),
                 )
             db.execute(
                 "INSERT INTO run_call_work_items(run_id,sequence,work_item_id,kind) VALUES (?,?,?,?)",
@@ -1328,25 +1636,30 @@ class WorkAPI(WorkspaceDatabase):
             attempt = self._attempt(db, attempt_id)
             self._valid_binding(db, self._item(db, attempt["work_item_id"]))
             row_id = self._attempt_row_id(db, attempt_id)
-            prior = db.execute(
-                "SELECT * FROM work_attempt_grants WHERE credential_hash = ?", (digest,)
-            ).fetchone()
-            if prior is not None:
-                if prior["attempt_id"] == row_id and prior["revoked_at"] is None:
-                    return self._grant(prior, attempt_id)
-                raise WorkConflictError(
-                    "The credential was already used; use a fresh credential."
-                )
-            now = utc_timestamp()
-            db.execute(
-                "UPDATE work_attempt_grants SET revoked_at = ? WHERE attempt_id = ? AND revoked_at IS NULL",
-                (now, row_id),
+            return self._grant_credential(db, attempt_id, row_id, digest)
+
+    def _grant_credential(
+        self, db, attempt_id: str, row_id: int, digest: str
+    ) -> AttemptGrant:
+        prior = db.execute(
+            "SELECT * FROM work_attempt_grants WHERE credential_hash = ?", (digest,)
+        ).fetchone()
+        if prior is not None:
+            if prior["attempt_id"] == row_id and prior["revoked_at"] is None:
+                return self._grant(prior, attempt_id)
+            raise WorkConflictError(
+                "The credential was already used; use a fresh credential."
             )
-            row = db.execute(
-                "INSERT INTO work_attempt_grants(attempt_id,credential_hash,granted_at) VALUES (?,?,?) RETURNING *",
-                (row_id, digest, now),
-            ).fetchone()
-            return self._grant(row, attempt_id)
+        now = utc_timestamp()
+        db.execute(
+            "UPDATE work_attempt_grants SET revoked_at = ? WHERE attempt_id = ? AND revoked_at IS NULL",
+            (now, row_id),
+        )
+        row = db.execute(
+            "INSERT INTO work_attempt_grants(attempt_id,credential_hash,granted_at) VALUES (?,?,?) RETURNING *",
+            (row_id, digest, now),
+        ).fetchone()
+        return self._grant(row, attempt_id)
 
     def issue_attempt_credential(
         self, attempt_id: str, output: Path | str
@@ -1398,16 +1711,25 @@ class WorkAPI(WorkspaceDatabase):
             attempt = self._attempt(db, attempt_id)
         except (WorkNotFoundError, WorkValidationError) as error:
             raise WorkAuthorizationError("The attempt is not authorized.") from error
+        grant_id = self._require_credential_grant(
+            db, self._attempt_row_id(db, attempt_id), _credential_hash(credential)
+        )
+        self._valid_binding(db, self._item(db, attempt["work_item_id"]))
+        return attempt, grant_id
+
+    @staticmethod
+    def _require_credential_grant(
+        db: sqlite3.Connection, row_id: int, digest: str | None
+    ) -> int:
         grant = db.execute(
             "SELECT id FROM work_attempt_grants WHERE attempt_id = ? AND credential_hash = ? AND revoked_at IS NULL",
-            (self._attempt_row_id(db, attempt_id), _credential_hash(credential)),
+            (row_id, digest),
         ).fetchone()
         if grant is None:
             raise WorkAuthorizationError(
-                "The attempt credential grant is invalid or withdrawn."
+                "The attempt credential does not match an active grant."
             )
-        self._valid_binding(db, self._item(db, attempt["work_item_id"]))
-        return attempt, grant["id"]
+        return grant["id"]
 
     def _audit(
         self,

@@ -688,7 +688,9 @@ async def test_audit_keeps_actual_result_relationships_after_revision(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_http_discovers_both_mcp_reviews_and_resolves_the_decision(tmp_path):
+async def test_http_discovers_both_mcp_reviews_and_resolves_the_decision(
+    tmp_path, monkeypatch
+):
     path = tmp_path / DATABASE_PATH
     api = GoalAPI(path)
     parent = api.create_goal("Exercise routine", status="active")["id"]
@@ -703,9 +705,15 @@ async def test_http_discovers_both_mcp_reviews_and_resolves_the_decision(tmp_pat
         goal_id, reference="receipt:day-pass", retry_key="receipt"
     )
     first_ids = [tour["evidence_id"], receipt["evidence_id"]]
+    # Wall-clock corrections must not swap the first and second review.
+    starts = iter(("2026-11-29 12:00:02.000000", "2026-11-29 12:00:01.000000"))
 
     async def review(confirmation=None):
-        run_id = api.start_run(grant_id)["id"]
+        with monkeypatch.context() as clock:
+            clock.setattr(
+                "harness_api.models.goals.utc_timestamp", lambda: next(starts)
+            )
+            run_id = api.start_run(grant_id)["id"]
         async with workspace_client(
             tmp_path, "--run-id", str(run_id), "--completion-grant", str(grant_id)
         ) as session:
@@ -743,8 +751,9 @@ async def test_http_discovers_both_mcp_reviews_and_resolves_the_decision(tmp_pat
         ids = {entry["run_id"] for entry in history if entry["kind"] == "call"}
         first, second = sorted(
             (get(f"/runs/{run_id}") for run_id in ids),
-            key=lambda run: run["started_at"],
+            key=lambda run: run["id"],
         )
+        assert first["started_at"] > second["started_at"]
         (early_read,) = first["calls"]
         later_read, commit = second["calls"]
         assert early_read["tool"] == later_read["tool"] == "get_goal_progress"

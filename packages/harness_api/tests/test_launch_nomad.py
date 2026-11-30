@@ -73,6 +73,7 @@ def test_recorded_stdio_launch_one_real_worker(prepared_worker, tmp_path, monkey
     attempt = selection.attempt_id
     with counted_nomad_endpoint(address) as (destination, requests):
         work, goal, item, grant = prepare_owner(owner, attempt, scratch)
+        work.grant_attempt(attempt, (private / "credential").read_text().rstrip("\n"))
         binding = work.bind_attempt_execution(attempt, destination, runtime.job_id)
         preparation = PreparedLaunch(
             destination, asdict(selection), asdict(runtime), str(scratch), str(private)

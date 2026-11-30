@@ -15,12 +15,13 @@ from mcp.types import (
     Tool,
     ToolAnnotations,
 )
-from pydantic import Field, ValidationError
+from pydantic import ConfigDict, Field, ValidationError, with_config
 
 from harness_api import (
     DATABASE_PATH,
     OPERATOR_WRITE_TOOLS,
     AssessmentType,
+    AttemptPreparation,
     CallReference,
     DecisionReference,
     DelegatedCompletion,
@@ -57,7 +58,9 @@ from harness_api import (
     WorkAuthorizationError,
     WorkConflictError,
     WorkExecutionReview,
+    WorkItem,
     WorkNotFoundError,
+    WorkspaceInput,
     WorkspaceStorageError,
     WorkValidationError,
     read_launch_configuration,
@@ -79,6 +82,11 @@ class SkillList(TypedDict):
 
 class GoalList(TypedDict):
     goals: list[GoalSummary]
+
+
+@with_config(ConfigDict(extra="forbid", strict=True))
+class DelegationWorkspaceInput(WorkspaceInput):
+    """Preserve the domain input's exact fields through MCP validation."""
 
 
 @dataclass
@@ -163,6 +171,7 @@ class HarnessServer(FastMCP):
                 "create_subgoal": "expected_parent_revision",
                 "complete_goal": "expected_revision",
                 "revise_goal": "expected_revision",
+                "delegate_work": "expected_revision",
                 "get_goal_progress": "revision",
                 "read_skill": "revision",
             }.get(tool)
@@ -184,6 +193,9 @@ class HarnessServer(FastMCP):
                     target_attempt_id=arguments.get("attempt_id")
                     if tool in ("launch_attempt", "inspect_attempt_execution")
                     and isinstance(arguments.get("attempt_id"), str)
+                    else None,
+                    target_work_item_id=_positive_id(arguments.get("work_item_id"))
+                    if tool == "prepare_attempt"
                     else None,
                     target_artifact_id=_positive_id(arguments.get("artifact_id"))
                     if tool == "read_work_artifact"
@@ -215,9 +227,21 @@ class HarnessServer(FastMCP):
                     api.finish_tool_call(
                         call, "returned", returned_work_read=result.structuredContent
                     )
+                elif tool == "prepare_attempt":
+                    api.finish_tool_call(
+                        call,
+                        "returned",
+                        returned_preparation_id=result.structuredContent["attempt_id"],
+                    )
                 elif tool == "launch_attempt":
                     api.finish_tool_call(
                         call, "returned", returned_launch=result.structuredContent
+                    )
+                elif tool == "delegate_work":
+                    api.finish_tool_call(
+                        call,
+                        "returned",
+                        returned_work_item_id=result.structuredContent["id"],
                     )
                 elif tool in SKILL_TOOLS:
                     items = (
@@ -285,6 +309,11 @@ class HarnessServer(FastMCP):
                     raise ToolError(
                         f"Unexpected {name} fields: {', '.join(sorted(extras))}"
                     )
+                # FastMCP decodes JSON strings before validating typed arguments.
+                if name == "delegate_work" and not isinstance(
+                    arguments.get("workspace_input"), dict
+                ):
+                    raise ToolError("workspace_input must be a JSON object.")
             return await super().call_tool(name, arguments)
         except ToolError as error:
             invocation = self._invocation.get()
@@ -431,6 +460,63 @@ def create_server(
 
     # Register for direct-invocation denial too; discovery checks live authority.
     work = WorkAPI(api.database_path, launch_configuration=launch_configuration)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    def delegate_work(
+        goal_id: PositiveInteger,
+        expected_revision: PositiveInteger,
+        brief: str,
+        workspace_input: DelegationWorkspaceInput,
+        retry_key: str,
+    ) -> WorkItem:
+        """Save an immutable work brief when you decide a goal needs delegation.
+
+        Choose the scope and deliverable; optional skill hints belong in the brief.
+        Reuse the key and inputs after uncertain delivery. This prepares no attempt.
+        Workspace input requests repository access but does not authorize it.
+        """
+        return work.delegate_work(
+            goal_id,
+            expected_revision,
+            brief,
+            workspace_input,
+            retry_key,
+            call=server.audited_invocation().call,
+        )
+
+    configured_worker = (
+        work.configured_worker()
+        if run_id is not None and "prepare_attempt" in api.get_run_write_tools(run_id)
+        else None
+    )
+    preparation_description = (
+        "Prepare a saved work item with empty workspace input. Find it with get_goal_work. "
+        "Reuse the retry key after interruption. Pass the ready ID to launch_attempt."
+    )
+    if configured_worker is not None:
+        preparation_description += (
+            f" This workspace is configured for worker={configured_worker}."
+        )
+
+    @server.tool(
+        description=preparation_description,
+        annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True),
+    )
+    def prepare_attempt(
+        work_item_id: PositiveInteger,
+        worker: Literal["codex", "kiro"],
+        model: str,
+        effort: str,
+        retry_key: str,
+    ) -> AttemptPreparation:
+        return work.prepare_attempt(
+            work_item_id,
+            worker,
+            model,
+            effort,
+            retry_key,
+            call=server.audited_invocation().call,
+        )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
     def launch_attempt(attempt_id: str) -> LaunchResult:

@@ -16,7 +16,7 @@ compose() { docker compose --project-name "$project" --file infra/nomad/compose.
 fail() { echo "$*" >&2; exit 1; }
 
 start_server() {
-    if ! compose up --wait --wait-timeout 60 server; then
+    if ! compose up --wait --wait-timeout 60 "$@" server; then
         compose logs --tail 20 server >&2
         return 1
     fi
@@ -27,7 +27,8 @@ ready_node() {
     curl -fsS --max-time 2 "$server_addr/v1/nodes" |
         jq -cer --arg name "$project-client" '
             .[] | select(.Name == $name and .Status == "ready"
-                and .SchedulingEligibility == "eligible" and .Drivers.docker.Healthy)
+                and .SchedulingEligibility == "eligible" and (.Drain | not)
+                and .Drivers.docker.Healthy)
             | {node: .ID, name: .Name, status: .Status, docker: .Drivers.docker.Healthy}'
 }
 
@@ -81,13 +82,27 @@ down() {
         echo "Nomad client cleanup could not be verified. Retry from the checkout's systemd user session." >&2
         status=1
     fi
-    compose down --volumes || return 1
+    compose --profile workers down --volumes || return 1
     return "$status"
 }
 
 case "${1:-}" in
     server) start_server ;;
     agent) client_session && start_client ;;
+    setup)
+        client_session
+        if [[ $(compose ps --status running --quiet server) && $unit_link -ef $source_unit ]] &&
+            systemctl --user is-active --quiet "$unit" && node=$(ready_node); then
+            printf '%s\n' "$node"
+        else
+            if [[ -e $unit_link || -L $unit_link ]]; then
+                [[ $unit_link -ef $source_unit ]] || fail "Another unit already owns $unit_link."
+            fi
+            start_server --no-recreate >&2
+            start_client
+        fi
+        ;;
+    registry) compose --profile workers up --no-recreate --wait --wait-timeout 60 registry ;;
     down) down ;;
     identity)
         client_session
@@ -98,10 +113,10 @@ case "${1:-}" in
         ;;
     assert-down)
         client_session
-        container=$(compose ps --all --quiet server)
+        container=$(compose --profile workers ps --all --quiet)
         volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")
         [[ -z $container && -z $volumes && ! -L $unit_link ]] && ! systemctl --user is-active --quiet "$unit" ||
             fail "Cold-start evidence requires the project cluster and its data volume to be down."
         ;;
-    *) fail "Expected server, agent, down, identity, or assert-down." ;;
+    *) fail "Expected server, agent, setup, registry, down, identity, or assert-down." ;;
 esac
