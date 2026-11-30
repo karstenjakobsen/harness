@@ -121,10 +121,11 @@ def kiro_mcp_endpoint(environment):
 
 def prepare_kiro(environment):
     # This config lives in the allocation's private CLI home, outside scratch.
-    home = Path(environment["KIRO_HOME"])
+    # Kiro v3 reads user MCP servers from $HOME/.kiro, not from $KIRO_HOME.
+    home = Path(environment["HOME"])
     home.mkdir(mode=0o700, exist_ok=True)
-    settings = home / "settings"
-    settings.mkdir(mode=0o700, exist_ok=True)
+    settings = home / ".kiro" / "settings"
+    settings.mkdir(mode=0o700, parents=True, exist_ok=True)
     config = {
         "mcpServers": {
             "worker": {

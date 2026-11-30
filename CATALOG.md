@@ -136,6 +136,8 @@ Variables: `UV` (default `uv`), `WORKER_IMAGE` (default `harness-worker:slice10`
 | Target | Purpose |
 | --- | --- |
 | `make install` | Install locked workspace/development dependencies into `.venv`. |
+| `make codebase-memory-setup` | Install the optional [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) developer tool into `.harness/codebase-memory`. Requires network access. |
+| `make codebase-memory-run` | Run its local MCP server over stdio; configure a development MCP client to run `make -s -C /path/to/harness codebase-memory-run`. The tool keeps its index in its own user cache. It is separate from the operator. |
 | `make api` | Run FastAPI on `127.0.0.1:8000`. |
 | `make check`, `make format` | Check lint/formatting, or apply formatting. |
 | `make reset-db` | Delete the dev database `.harness/goals.sqlite3`; the next start recreates it from `schema.sql`. Stop the API first. |

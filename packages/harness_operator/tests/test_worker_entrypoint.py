@@ -110,9 +110,9 @@ def test_worker_selection_and_provider_environment(
             worker["command"](
                 "selected-attempt", environment | {"HARNESS_WORKER_EFFORT": "ultra"}
             )
-        environment["KIRO_HOME"] = str(tmp_path / "kiro")
+        environment["HOME"] = str(tmp_path / "kiro")
         worker["prepare_kiro"](environment)
-        config = tmp_path / "kiro/settings/mcp.json"
+        config = tmp_path / "kiro/.kiro/settings/mcp.json"
         assert config.stat().st_mode & 0o777 == 0o600
         assert json.loads(config.read_text())["mcpServers"]["worker"] == {
             "url": environment["HARNESS_WORKER_MCP_URL"],
