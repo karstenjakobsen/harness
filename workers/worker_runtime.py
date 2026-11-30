@@ -71,7 +71,10 @@ def run_cli(argv, environment):
         for name in (*PROVIDER_KEYS, "HARNESS_WORKER_TOKEN")
         if environment.get(name)
     ]
-    with subprocess.Popen(
+    # TODO(temporary): remove this hardcoded run.log copy once we have enough run data.
+    # shortcut: fixed /workspace path, stdout and stderr interleaved, no size cap.
+    log = open("/workspace/run.log", "ab", buffering=0)
+    with log, subprocess.Popen(
         argv, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE
     ) as child:
 
@@ -81,6 +84,7 @@ def run_cli(argv, environment):
                     line = line.replace(secret, b"[redacted]")
                 target.write(line)
                 target.flush()
+                log.write(line)
 
         def terminate(number, _frame):
             child.send_signal(number)
