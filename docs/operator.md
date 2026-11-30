@@ -134,18 +134,29 @@ key absent from the owner’s catalog history (HTTP 404). [Seed catalog](../skil
 
 ### Connect Kiro over local stdio
 
-After `make install`, add this entry to `.kiro/settings/mcp.json` in your Kiro
-workspace, replacing both absolute paths. [Kiro configuration reference](https://kiro.dev/docs/mcp/configuration/)
+After `make install`, register the configured operator in the selected workspace:
+
+```sh
+operator register planner --workspace /absolute/path/to/workspace
+```
+
+Add this entry to `.kiro/settings/mcp.json` in your Kiro workspace, replacing both
+absolute paths. The `-P -m` arguments require the Python executable shown below.
+[Kiro configuration reference](https://kiro.dev/docs/mcp/configuration/)
 
 ```json
 {
   "mcpServers": {
     "harness": {
-      "command": "/absolute/path/to/harness/.venv/bin/python",
+      "command": "/home/jakokar/projects/github/karstenjakobsen/harness/.venv/bin/python",
       "args": [
-        "-P", "-m", "harness_mcp.server",
-        "--workspace", "/absolute/path/to/workspace",
-        "--operator", "planner"
+        "-P",
+        "-m",
+        "harness_mcp.server",
+        "--workspace",
+        "/home/jakokar/projects/github/karstenjakobsen/harness",
+        "--operator",
+        "planner"
       ],
       "disabled": false
     }
