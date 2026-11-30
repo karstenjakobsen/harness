@@ -138,3 +138,17 @@ Nomad placement and worker delivery are deferred.
 three tests with warnings treated as errors, and signed-in `make test-live`
 passed 11 tests. The [evidence script](SLICE27_EVIDENCE.sh) and
 [captured results](SLICE27_EVIDENCE.md) record the cold and signed-in runs.
+
+## Review follow-up — 2026-11-30
+
+A first launch now requires the staged worker credential to match an active
+grant for the attempt. The model checks the hash inside the admission
+transaction and makes no scheduler request if the grant was revoked or replaced.
+An identical preparation replay checks the staged credential before reporting
+readiness. The original readiness and launch records stay available for
+inspection. The fix requires no schema change.
+
+`make check`, 66 focused checks with warnings treated as errors, all 573
+offline tests, and all 11 signed-in tests passed. See the supplemental
+[review script](SLICE27_REVIEW_EVIDENCE.sh) and
+[captured results](SLICE27_REVIEW_EVIDENCE.md).

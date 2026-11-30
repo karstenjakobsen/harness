@@ -31,6 +31,7 @@ def test_shipped_stdio_launch_and_live_authority(
         (private / name).write_text("never-log-this-secret")
     attempt = "stdio-worker"
     work, goal, item, grant = prepare_owner(owner, attempt, scratch)
+    work.grant_attempt(attempt, "never-log-this-secret")
     work.bind_attempt_execution(attempt, backend.address, runtime.job_id)
     preparation = PreparedLaunch(
         backend.address,
@@ -150,6 +151,7 @@ def test_shipped_stdio_returns_conflict_and_records_failed_admission(
         (private / name).write_text("dummy-bootstrap")
     attempt = "stdio-conflict"
     work, goal, _, grant = prepare_owner(owner, attempt, scratch)
+    work.grant_attempt(attempt, "dummy-bootstrap")
     work.bind_attempt_execution(attempt, backend.address, runtime.job_id)
     preparation = PreparedLaunch(
         backend.address,
@@ -220,6 +222,7 @@ def test_call_launch_uses_named_stdio_and_trusted_startup_configuration(
         (private / name).write_text("fixture-private-input")
     attempt = "call-launch"
     work, _, item, _ = prepare_owner(owner, attempt, scratch)
+    work.grant_attempt(attempt, "fixture-private-input")
     work.bind_attempt_execution(attempt, backend.address, runtime.job_id)
     preparation = PreparedLaunch(
         backend.address,

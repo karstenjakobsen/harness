@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import stat
 from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from hashlib import sha256
@@ -278,6 +278,20 @@ def _credential_hash(credential: str) -> str:
     if not isinstance(credential, str) or not credential or len(credential) > 4096:
         raise WorkAuthorizationError("A valid attempt credential is required.")
     return sha256(credential.encode("utf-8")).hexdigest()
+
+
+def _staged_credential_digest(runtime_path: str) -> str | None:
+    path = Path(runtime_path) / "credential"
+    try:
+        if path.is_file():
+            with path.open("rb") as stream:
+                contents = stream.read(4098)
+            if len(contents) < 4098:
+                # The worker bootstrap reads this file through shell command substitution.
+                return _credential_hash(contents.rstrip(b"\n").decode("utf-8"))
+    except OSError, UnicodeError, WorkAuthorizationError:
+        pass
+    return None
 
 
 def _relative_path(value: str) -> str:
@@ -841,20 +855,28 @@ class WorkAPI(WorkspaceDatabase):
                 raise WorkConflictError(
                     "This call already links a different preparation."
                 )
-            if row is not None and row["ready_at"] is not None:
-                return self._preparation_result(row, self._attempt(db, attempt_id))
 
-        with runtime.lock(preparation):
+        provision_lock = (
+            runtime.lock(preparation)
+            if row is None or row["ready_at"] is None
+            else nullcontext()
+        )
+        with provision_lock:
             with self._connection("ro") as db:
                 db.execute("BEGIN")
                 self._preparation_authority(db, call, work_item_id)
                 row = self._preparation(db, row_id)
                 attempt = self._attempt(db, attempt_id)
-                if row["ready_at"] is not None:
-                    return self._preparation_result(row, attempt)
                 if attempt["scratch_cleaned_at"] is not None:
                     raise WorkConflictError("A cleaned attempt cannot be prepared.")
                 binding = self._execution_binding(db, attempt_id)
+            if row["ready_at"] is not None:
+                digest = _staged_credential_digest(preparation.runtime_path)
+                with self._write() as db:
+                    self._preparation_authority(db, call, work_item_id)
+                    self._require_credential_grant(db, row_id, digest)
+                    return self._preparation_result(row, attempt)
+
             credential = runtime.provision(preparation)
             preparation.effective(attempt, binding)
             with self._write() as db:
@@ -914,6 +936,9 @@ class WorkAPI(WorkspaceDatabase):
             row_id = self._attempt_row_id(db, attempt_id)
             managed = self._preparation(db, row_id)
             binding = self._execution_binding(db, attempt_id)
+            admitted = db.execute(
+                "SELECT 1 FROM attempt_launches WHERE attempt_id = ?", (row_id,)
+            ).fetchone()
         preparation = self._launch_configuration.get(attempt_id)
         if managed is not None:
             if managed["ready_at"] is None:
@@ -933,6 +958,12 @@ class WorkAPI(WorkspaceDatabase):
                 "Save an execution binding and configure complete prepared inputs for this attempt."
             )
         effective = preparation.effective(attempt, binding)
+        frozen = json.loads(effective)
+        digest = (
+            _staged_credential_digest(frozen["runtime_path"])
+            if admitted is None
+            else None
+        )
         with self._write() as db:
             grant_id = self._launch_authority(db, call, attempt_id)
             current = self._attempt(db, attempt_id)
@@ -953,6 +984,7 @@ class WorkAPI(WorkspaceDatabase):
                 )
             dispatch = previous is None
             if dispatch:
+                self._require_credential_grant(db, row_id, digest)
                 db.execute(
                     "INSERT INTO attempt_launches(attempt_id,grant_id,run_id,sequence,prepared,admitted_at) VALUES (?,?,?,?,?,?)",
                     (
@@ -988,7 +1020,6 @@ class WorkAPI(WorkspaceDatabase):
         # SQLite and Nomad cannot commit atomically. Only this admission's winner
         # may enter the create-capable backend, even after a crash or collection.
         # Use the committed snapshot, never mutable caller-owned dictionaries.
-        frozen = json.loads(effective)
         selection = NomadWorkerAttempt(**frozen["selection"])
         runtime = NomadWorkerRuntimeBinding(**frozen["runtime"])
         backend = NomadBackend(binding["nomad_address"])
@@ -1680,16 +1711,25 @@ class WorkAPI(WorkspaceDatabase):
             attempt = self._attempt(db, attempt_id)
         except (WorkNotFoundError, WorkValidationError) as error:
             raise WorkAuthorizationError("The attempt is not authorized.") from error
+        grant_id = self._require_credential_grant(
+            db, self._attempt_row_id(db, attempt_id), _credential_hash(credential)
+        )
+        self._valid_binding(db, self._item(db, attempt["work_item_id"]))
+        return attempt, grant_id
+
+    @staticmethod
+    def _require_credential_grant(
+        db: sqlite3.Connection, row_id: int, digest: str | None
+    ) -> int:
         grant = db.execute(
             "SELECT id FROM work_attempt_grants WHERE attempt_id = ? AND credential_hash = ? AND revoked_at IS NULL",
-            (self._attempt_row_id(db, attempt_id), _credential_hash(credential)),
+            (row_id, digest),
         ).fetchone()
         if grant is None:
             raise WorkAuthorizationError(
-                "The attempt credential grant is invalid or withdrawn."
+                "The attempt credential does not match an active grant."
             )
-        self._valid_binding(db, self._item(db, attempt["work_item_id"]))
-        return attempt, grant["id"]
+        return grant["id"]
 
     def _audit(
         self,

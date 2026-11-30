@@ -122,8 +122,11 @@ After interrupted preparation, the same active registration can rerun the
 request with the same key, input and runtime. It reuses the attempt and staged
 credential, verifies each existing volume by name, node, path and access mode,
 and finishes any missing step. A mismatch blocks readiness. Incomplete attempts
-cannot launch. Use a new key for a deliberate new attempt. The runtime retains
-resources for authorized resumption and leaves teardown to the owner.
+cannot launch. A replay of a ready attempt checks that its staged credential still
+matches an active grant. After revocation or replacement, the owner can stage a
+credential with an active grant, or the operator can use a new key for a new
+attempt. The runtime retains resources for authorized resumption and leaves
+teardown to the owner.
 
 From the goal ID, `get_goal_work` returns the brief's committing call, the
 attempt's reservation and ready calls, and any original launch fact. Use
@@ -362,10 +365,13 @@ selection requires both model and effort. `runtime` contains `job_id`, pinned
 `image`, numeric `user`, distinct registered `workspace_volume`/`runtime_volume`,
 `mcp_url`, `auth` and optional `provider_variable`. The destination, attempt and
 job must match the saved binding. The model validates these shapes, the saved
-scratch directory and required local credential/provider files without reading
-secret bytes. Volume registration, task-user permissions and endpoint/provider
-reachability remain trusted preparation responsibilities. Launch does not
-provision resources, discover credentials or choose another destination.
+scratch directory, and the required local files. For first launch, it hashes the
+staged worker credential and checks it against the active grant inside the
+admission transaction. A missing, revoked or replaced grant blocks admission
+before any scheduler request. The provider credential contents stay unread.
+An admitted launch can still be inspected through replay after worker credential
+revocation. Volume registration, task-user permissions and endpoint/provider
+reachability remain trusted preparation responsibilities.
 
 For a named local session, use the same prepared configuration without issuing
 a launch grant:

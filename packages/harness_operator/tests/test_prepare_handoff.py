@@ -218,6 +218,49 @@ def test_prepare_resume_and_launch_from_fresh_processes(handoff, cluster):
     )
 
 
+@pytest.mark.parametrize("change", ["revoked", "replaced"])
+def test_unusable_staged_credential_blocks_launch_and_preparation_replay(
+    handoff, cluster, change
+):
+    workspace, _, call, item, _, _, config, _ = handoff
+    db = workspace / DATABASE_PATH
+    work = WorkAPI(db)
+    arguments = {
+        "work_item_id": item["id"],
+        "worker": "codex",
+        "model": "gpt-5.4",
+        "effort": "medium",
+        "retry_key": "launch-hello",
+    }
+    prepared = call("prepare_attempt", arguments)
+    attempt_id = prepared["attempt_id"]
+    staged = Path(config["runtime_root"]) / attempt_id / "credential"
+    token = staged.read_text()
+    if change == "revoked":
+        work.revoke_attempt_grant(attempt_id)
+    else:
+        work.issue_attempt_credential(attempt_id, staged.parent / "replacement")
+    grant_id = work.get_attempt(attempt_id)["grant_id"]
+    _, jobs, submissions, _, state = cluster
+    state["reads"].clear()
+
+    for tool, inputs in (
+        ("launch_attempt", {"attempt_id": attempt_id}),
+        ("prepare_attempt", arguments),
+    ):
+        error = call(tool, inputs, succeeds=False)
+        assert "active grant" in error
+        assert token not in error
+    assert work.get_attempt_launch(attempt_id) is None
+    assert work.get_attempt(attempt_id)["grant_id"] == grant_id
+    assert staged.read_text() == token
+    assert not jobs and not submissions and not state["reads"]
+    assert len(state["volume_registrations"]) == 2
+    [reviewed_item] = work.get_goal_work(1)["items"]
+    [attempt] = reviewed_item["attempts"]
+    assert attempt["preparation"] == prepared
+
+
 def test_prepare_denied_from_scoped_advisory_and_revoked_named_sessions(
     handoff, cluster
 ):
