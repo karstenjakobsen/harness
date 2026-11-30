@@ -20,7 +20,7 @@
         "Config": {{ config | tojson }},
         "VolumeMounts": {{ mounts | tojson }},
         {% if templates %}"Templates": {{ templates | tojson }},{% endif %}
-        "Resources": {"CPU": 100, "MemoryMB": 512}
+        "Resources": {"CPU": 500, "MemoryMB": 1024}
       }]
     }]
   },
