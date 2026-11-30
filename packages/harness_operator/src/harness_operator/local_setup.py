@@ -13,10 +13,19 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-from harness_api import DATABASE_PATH, WorkAPI, WorkerRuntime
+from harness_api import (
+    ADMIN_USER_ID,
+    DATABASE_PATH,
+    LaunchPreparationError,
+    OperatorAPI,
+    WorkAPI,
+    WorkerOptions,
+    WorkerRuntime,
+)
 
 NOMAD_ADDRESS = "http://127.0.0.1:14646"
 REGISTRY = "127.0.0.1:14652"
@@ -361,10 +370,18 @@ def _config_conflict(
 
 
 def setup_workspace(
-    workspace: Path, worker: str, *, replace: bool, progress: Callable[[str], None]
-) -> tuple[WorkerRuntime, dict[str, str], Path, str]:
+    workspace: Path,
+    worker: str,
+    *,
+    replace: bool,
+    progress: Callable[[str], None],
+    model: str | None = None,
+    effort: str | None = None,
+) -> tuple[WorkerRuntime, dict[str, str], Path, str, WorkerOptions]:
     checkout = Path(__file__).resolve().parents[4]
     workspace = workspace.resolve(strict=True)
+    if (model is None) != (effort is None):
+        raise SetupError("Supply --model and --effort together.")
     keys = {
         name: os.environ.get(variable, "").strip()
         for name, variable in PROVIDERS.items()
@@ -458,6 +475,76 @@ def setup_workspace(
         if old is not None:
             _config_conflict(config, old, record, complete=True)
 
+        progress("Read models and effort from the pinned worker image")
+        options_path = area / "worker-options.json"
+        previous_options = None
+        if _regular(options_path):
+            try:
+                previous_options = WorkerOptions.read(options_path, worker)
+            except LaunchPreparationError as error:
+                if not replace:
+                    raise SetupError(
+                        "Saved worker options are invalid or differ from the selected image. Review them and rerun with --replace."
+                    ) from error
+        try:
+            catalog = json.loads(
+                _run(
+                    "docker",
+                    "run",
+                    "--rm",
+                    "--pull=never",
+                    "--network=none",
+                    "--entrypoint",
+                    "harness-worker",
+                    runtime.image,
+                    "options",
+                    error="Could not read the pinned worker's model catalog. Check the worker image.",
+                )
+            )
+            if (
+                not isinstance(catalog, dict)
+                or catalog.keys()
+                != {
+                    "worker",
+                    "source",
+                    "models",
+                    "defaults",
+                }
+                or catalog["worker"] != worker
+            ):
+                raise ValueError
+            options = WorkerOptions(
+                image=runtime.image,
+                observed_at=datetime.now(UTC).isoformat(),
+                **catalog,
+            )
+            if model is None and previous_options is not None:
+                model, effort = (
+                    previous_options.defaults["model"],
+                    previous_options.defaults["effort"],
+                )
+            selection = options.select(model=model, effort=effort)
+            options = WorkerOptions(
+                **dict(
+                    asdict(options),
+                    defaults={
+                        "model": selection["model"],
+                        "effort": selection["effort"],
+                    },
+                )
+            )
+        except (TypeError, ValueError, KeyError) as error:
+            raise SetupError(
+                "Invalid worker catalog or model/effort selection for the pinned image."
+            ) from error
+        if previous_options is not None:
+            previous_record = asdict(previous_options)
+            expected = dict(asdict(options), observed_at=previous_record["observed_at"])
+            if not replace:
+                _config_conflict(options_path, previous_record, expected, complete=True)
+            if previous_record == expected:
+                options = previous_options
+
         progress("Verify worker MCP from both worker images")
         WorkAPI(workspace / DATABASE_PATH)
         invocation = _worker_service(workspace, unit, port, worker_host)
@@ -491,6 +578,20 @@ def setup_workspace(
             contents = (json.dumps(record, indent=2) + "\n").encode()
             if not previous or config.read_bytes() != contents:
                 _publish(config, contents)
-        return runtime, images, config, unit
+        options_contents = (json.dumps(asdict(options), indent=2) + "\n").encode()
+        if not options_path.exists() or options_path.read_bytes() != options_contents:
+            _publish(options_path, options_contents)
+        progress("Register or reuse the planner operator")
+        operators = OperatorAPI(workspace / DATABASE_PATH)
+        mission = next(
+            (
+                operator["mission"]
+                for operator in operators.list_operators(ADMIN_USER_ID)
+                if operator["name"] == "planner"
+            ),
+            None,
+        )
+        operators.register_operator("planner", mission=mission)
+        return runtime, images, config, unit, options
     finally:
         os.close(descriptor)

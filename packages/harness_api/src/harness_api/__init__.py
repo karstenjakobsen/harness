@@ -105,6 +105,7 @@ from .nomad_worker import (
     render_nomad_worker_job,
 )
 from .skill_source import read_skill_catalog
+from .worker_options import WorkerOptions, WorkerOptionsResult, WorkerSelection
 from .worker_runtime import WorkerRuntime
 
 __all__ = [
@@ -195,7 +196,10 @@ __all__ = [
     "WorkStorageError",
     "WorkValidationError",
     "WorkerCall",
+    "WorkerOptions",
+    "WorkerOptionsResult",
     "WorkerRuntime",
+    "WorkerSelection",
     "WorkloadConflictError",
     "WorkloadSpec",
     "WorkloadStatus",

@@ -99,13 +99,19 @@ def run_cli(argv, environment):
     return code if code >= 0 else 128 - code
 
 
-def main(description, cli_environment, command, prepare):
+def main(description, cli_environment, command, prepare, options):
     parser = argparse.ArgumentParser(description=description)
     subcommands = parser.add_subparsers(dest="command", required=True)
     run = subcommands.add_parser("run")
     run.add_argument("--attempt-id", required=True)
+    subcommands.add_parser(
+        "options", help="Print the bundled worker model catalog without authentication."
+    )
     args = parser.parse_args()
     try:
+        if args.command == "options":
+            print(json.dumps(options(os.environ)))
+            return 0
         environment = cli_environment(os.environ)
         argv = command(args.attempt_id, environment)
         os.chdir("/workspace")

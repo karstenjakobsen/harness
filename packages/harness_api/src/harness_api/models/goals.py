@@ -862,6 +862,19 @@ class GoalAPI(WorkspaceDatabase):
         _validate_positive_integer(run_id, "Run ID")
         if tool not in get_args(HarnessTool.__value__):
             raise GoalValidationError("Unknown Harness tool.")
+        if tool == "get_worker_options" and any(
+            value is not None
+            for value in (
+                target_goal_id,
+                target_revision,
+                target_run_id,
+                target_skill_id,
+                target_attempt_id,
+                target_artifact_id,
+                target_work_item_id,
+            )
+        ):
+            raise GoalValidationError("Worker options calls cannot have targets.")
         if target_attempt_id is not None and (
             tool not in ("launch_attempt", "inspect_attempt_execution")
             or not isinstance(target_attempt_id, str)
@@ -1008,6 +1021,7 @@ class GoalAPI(WorkspaceDatabase):
                         "get_goal_work",
                         "inspect_attempt_execution",
                         "read_work_artifact",
+                        "get_worker_options",
                     )
                     or saved is None
                     or json.loads(saved[0]) != reference

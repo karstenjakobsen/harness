@@ -78,7 +78,12 @@ def cluster():
                 self.reply(409, "volume already registered")
                 return
             volume_id = f"volume-{len(state['volumes']) + 1}"
-            saved = volume | {"ID": volume_id, "State": "ready"}
+            saved = volume | {
+                "ID": volume_id,
+                "State": "pending"
+                if state.get("volume_ready_after_reads")
+                else "ready",
+            }
             state["volumes"][volume_id] = saved
             if state.pop("lose_volume_reply", False):
                 self.close_connection = True
@@ -108,6 +113,11 @@ def cluster():
                 )
             elif path.startswith("volume/host/"):
                 volume = state["volumes"].get(path.removeprefix("volume/host/"))
+                if volume and volume["State"] == "pending":
+                    reads = state.setdefault("volume_reads", {})
+                    reads[volume["ID"]] = reads.get(volume["ID"], 0) + 1
+                    if reads[volume["ID"]] >= state.get("volume_ready_after_reads", 0):
+                        volume["State"] = "ready"
                 self.reply(200 if volume else 404, volume)
             elif path.startswith("allocation/"):
                 if state.get("allocation_status"):

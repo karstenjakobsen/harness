@@ -11,7 +11,15 @@ import pytest
 from click.testing import CliRunner
 from starlette.testclient import TestClient
 
-from harness_api import DATABASE_PATH, GoalAPI, OperatorAPI, WorkAPI, WorkerRuntime
+from harness_api import (
+    ADMIN_USER_ID,
+    DATABASE_PATH,
+    GoalAPI,
+    OperatorAPI,
+    UserAPI,
+    WorkAPI,
+    WorkerRuntime,
+)
 from harness_mcp.worker import serve_worker_mcp
 from harness_operator import cli, local_setup
 
@@ -53,7 +61,9 @@ def host(monkeypatch, request):
         name = Path(args[0]).name
         out = ""
         code = 0
-        if set(args) & fail:
+        if set(args) & fail or (
+            "probe" in fail and args[:2] == ("docker", "run") and args[-1] != "options"
+        ):
             code = 1
         elif name == "cluster.sh" and args[1] == "setup":
             out = json.dumps({"node": NODE})
@@ -62,6 +72,16 @@ def host(monkeypatch, request):
         elif args[:2] == ("docker", "push"):
             char = "a" if "kiro" in args[-1] else "b"
             out = f"tag: digest: sha256:{char * 64} size: 123"
+        elif args[:2] == ("docker", "run") and args[-1] == "options":
+            model = "kiro-model" if "kiro" in args[-2] else "codex-model"
+            out = json.dumps(
+                {
+                    "worker": "kiro" if "kiro" in args[-2] else "codex",
+                    "source": "worker-cli/fixture",
+                    "models": [{"id": model, "efforts": ["low", "medium"]}],
+                    "defaults": {"model": model, "effort": "low"},
+                }
+            )
         elif name == "systemctl" and args[3].endswith(".service"):
             if args[3] in units:
                 out = units[args[3]].split("\nExecStart=", 1)[0]
@@ -116,6 +136,7 @@ def test_setup_defaults_reruns_and_explicit_changes(host, monkeypatch, tmp_path)
     assert result.exit_code == 0, result.output
     assert "Harness worker setup" in result.stderr
     assert "Ready to prepare and launch workers" in result.stdout
+    assert "Operator     planner" in result.stdout
     assert "private-fixture" not in result.output and "\x1b" not in result.output
 
     config = tmp_path / ".harness/worker-runtime.json"
@@ -126,7 +147,11 @@ def test_setup_defaults_reruns_and_explicit_changes(host, monkeypatch, tmp_path)
     assert Path(runtime.provider_file).stat().st_mode & 0o777 == 0o600
     assert Path(runtime.runtime_root).stat().st_mode & 0o777 == 0o700
     assert len([argv for argv in commands if argv[:2] == ("docker", "pull")]) == 2
-    probes = [argv for argv in commands if argv[:2] == ("docker", "run")]
+    probes = [
+        argv
+        for argv in commands
+        if argv[:2] == ("docker", "run") and argv[-1] != "options"
+    ]
     assert len(probes) == 2 and all(argv[-1] == INVOCATION for argv in probes)
     assert (
         runtime.plan("test-attempt", "kiro", "placeholder", "low").runtime["image"]
@@ -134,12 +159,16 @@ def test_setup_defaults_reruns_and_explicit_changes(host, monkeypatch, tmp_path)
     )
 
     goals = GoalAPI(tmp_path / DATABASE_PATH)
+    operators = OperatorAPI(tmp_path / DATABASE_PATH)
+    [planner] = operators.list_operators(ADMIN_USER_ID)
+    assert planner["name"] == "planner"
     saved = goals.create_goal(title="Keep this goal")
     previous = config.stat()
     assert invoke().exit_code == 0
     assert config.stat().st_ino == previous.st_ino
     assert len(units) == 1 and sum(argv[0] == "systemd-run" for argv in commands) == 1
     assert goals.get_goal(saved["id"])["title"] == "Keep this goal"
+    assert operators.list_operators(ADMIN_USER_ID) == [planner]
 
     conflict = invoke("--worker", "codex")
     assert "worker" in conflict.output and "--replace" in conflict.output
@@ -151,6 +180,129 @@ def test_setup_defaults_reruns_and_explicit_changes(host, monkeypatch, tmp_path)
     assert Path(codex.provider_file).read_text() == "codex-rotated-fixture"
     assert "codex-rotated-fixture" not in result.output
     assert Path(runtime.provider_file).read_text() == "kiro-private-fixture"
+
+
+def test_setup_preserves_an_existing_planner_mission(host, tmp_path):
+    operators = OperatorAPI(tmp_path / DATABASE_PATH)
+    planner = operators.register_operator("planner", mission="Keep my existing mission")
+    assert invoke("--workspace", tmp_path).exit_code == 0
+    assert operators.list_operators(ADMIN_USER_ID) == [planner]
+    assert (
+        GoalAPI(tmp_path / DATABASE_PATH).start_run(operator_name="planner")[
+            "operator_id"
+        ]
+        == planner["id"]
+    )
+
+
+def test_setup_captures_image_options_and_preserves_owner_defaults(host, tmp_path):
+    commands, _, _ = host
+    assert invoke("--workspace", tmp_path).exit_code == 0
+    options_path = tmp_path / ".harness/worker-options.json"
+    original = options_path.read_bytes()
+    options = WorkAPI(tmp_path / DATABASE_PATH).get_worker_options()["options"]
+    assert options.defaults == {"model": "kiro-model", "effort": "low"}
+    assert options.image.endswith("a" * 64)
+    probes = [
+        cmd for cmd in commands if cmd[:2] == ("docker", "run") and cmd[-1] == "options"
+    ]
+    assert len(probes) == 1 and "--network=none" in probes[0]
+    assert (
+        "--replace"
+        in invoke(
+            "--workspace", tmp_path, "--model", "kiro-model", "--effort", "medium"
+        ).output
+    )
+    assert options_path.read_bytes() == original
+    result = invoke(
+        "--workspace",
+        tmp_path,
+        "--model",
+        "kiro-model",
+        "--effort",
+        "medium",
+        "--replace",
+    )
+    assert result.exit_code == 0, result.output
+    updated = options_path.read_bytes()
+    assert (
+        WorkAPI(tmp_path / DATABASE_PATH)
+        .get_worker_options()["options"]
+        .defaults["effort"]
+        == "medium"
+    )
+    assert invoke("--workspace", tmp_path).exit_code == 0
+    assert options_path.read_bytes() == updated
+
+
+def test_setup_keeps_valid_preferences_when_the_worker_image_changes(
+    host, tmp_path, monkeypatch
+):
+    result = invoke(
+        "--workspace", tmp_path, "--model", "kiro-model", "--effort", "medium"
+    )
+    assert result.exit_code == 0, result.output
+    work = WorkAPI(tmp_path / DATABASE_PATH)
+    before = work.get_worker_options()["options"]
+    images = {
+        "kiro": "127.0.0.1:14652/harness-kiro-worker@sha256:" + "c" * 64,
+        "codex": "127.0.0.1:14652/harness-codex-worker@sha256:" + "b" * 64,
+    }
+    monkeypatch.setattr(local_setup, "_images", lambda *_: images)
+    result = invoke("--workspace", tmp_path, "--replace")
+    assert result.exit_code == 0, result.output
+    after = work.get_worker_options()["options"]
+    assert after.image == images["kiro"] != before.image
+    assert after.defaults == before.defaults
+    assert invoke("--workspace", tmp_path).exit_code == 0
+    assert work.get_worker_options()["options"] == after
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--model", "kiro-model"],
+        ["--effort", "low"],
+        ["--model", "unknown", "--effort", "low"],
+        ["--model", "kiro-model", "--effort", "ultra"],
+    ],
+)
+def test_setup_rejects_invalid_defaults_without_publishing(host, tmp_path, arguments):
+    result = invoke("--workspace", tmp_path, *arguments)
+    assert result.exit_code == 1
+    assert not (tmp_path / ".harness/worker-runtime.json").exists()
+    assert not (tmp_path / ".harness/worker-options.json").exists()
+
+
+def test_setup_creates_planner_for_admin_in_the_selected_workspace(host, tmp_path):
+    selected = tmp_path / "selected"
+    selected.mkdir()
+    database = selected / DATABASE_PATH
+    other_owner = UserAPI(database).create_user("other-owner")
+    operators = OperatorAPI(database)
+    foreign_planner = operators.register_operator("planner", other_owner["id"])
+    assert invoke("--workspace", selected).exit_code == 0
+    [planner] = operators.list_operators(ADMIN_USER_ID)
+    assert planner["name"] == "planner"
+    assert planner["id"] != foreign_planner["id"]
+    assert operators.get_operator(foreign_planner["id"]) == foreign_planner
+    assert not (tmp_path / DATABASE_PATH).exists()
+
+
+def test_setup_restores_planner_after_database_reset(host, tmp_path):
+    assert invoke("--workspace", tmp_path).exit_code == 0
+    runtime = (tmp_path / ".harness/worker-runtime.json").read_bytes()
+    (tmp_path / DATABASE_PATH).unlink()
+    assert invoke("--workspace", tmp_path).exit_code == 0
+    [planner] = OperatorAPI(tmp_path / DATABASE_PATH).list_operators(ADMIN_USER_ID)
+    assert planner["name"] == "planner"
+    assert (tmp_path / ".harness/worker-runtime.json").read_bytes() == runtime
+    assert (
+        GoalAPI(tmp_path / DATABASE_PATH).start_run(operator_name="planner")[
+            "operator_id"
+        ]
+        == planner["id"]
+    )
 
 
 @pytest.mark.parametrize("host", ["Docker Desktop"], indirect=True)
@@ -165,7 +317,11 @@ def test_setup_advertises_the_docker_desktop_host(host, tmp_path):
     service = next(args for args in commands if args[0] == "systemd-run")
     assert f"--allowed-host=host.docker.internal:{port}" in service
     assert "--allowed-host=127.0.0.1:*" in service
-    assert all(base == argv[-2] for argv in commands if argv[:2] == ("docker", "run"))
+    assert all(
+        base == argv[-2]
+        for argv in commands
+        if argv[:2] == ("docker", "run") and argv[-1] != "options"
+    )
     assert invoke("--workspace", tmp_path).exit_code == 0
     assert len(units) == 1 and sum(args[0] == "systemd-run" for args in commands) == 1
 
@@ -189,7 +345,9 @@ def test_setup_rejects_a_conflicting_service_command(host, tmp_path, conflict):
     result = invoke("--workspace", tmp_path)
     assert result.exit_code == 1
     assert "unexpected start command" in result.output
-    assert all(args[:2] != ("docker", "run") for args in commands)
+    assert all(
+        args[:2] != ("docker", "run") or args[-1] == "options" for args in commands
+    )
     assert all(args[0] != "systemd-run" for args in commands)
     assert ("systemctl", "--user", "stop", unit) not in commands
 
@@ -200,7 +358,8 @@ def test_setup_rejects_a_conflicting_service_command(host, tmp_path, conflict):
         ("info", "Docker Engine"),
         ("setup", "Local Nomad"),
         ("pull", "cannot pull"),
-        ("run", "could not verify"),
+        ("run", "Could not read"),
+        ("probe", "could not verify"),
         ("bind", "free loopback port"),
     ],
 )
@@ -213,6 +372,8 @@ def test_setup_failure_and_retry(host, tmp_path, failure, message):
     assert "Ready to prepare" not in result.output
     assert not (tmp_path / ".harness/worker-runtime.json").exists()
     assert not (tmp_path / ".harness/credentials/kiro.key").exists()
+    if (tmp_path / DATABASE_PATH).exists():
+        assert OperatorAPI(tmp_path / DATABASE_PATH).list_operators() == []
     assert not any("down" in command or "stop" in command for command in commands)
     fail.clear()
     assert invoke("--workspace", tmp_path).exit_code == 0

@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from worker_runtime import (
     INSTRUCTION,
     assignment_endpoint,
+    cli_output,
     main,
     model_selection,
     provider_environment,
@@ -30,6 +31,19 @@ KIRO_EFFORTS = {
 }
 
 
+def options(environment):
+    return {
+        "worker": "kiro",
+        "source": cli_output(["kiro-cli", "--version"], environment)
+        + " worker-catalog",
+        "models": [
+            {"id": model, "efforts": sorted(efforts)}
+            for model, efforts in KIRO_EFFORTS.items()
+        ],
+        "defaults": {"model": next(iter(KIRO_EFFORTS)), "effort": "low"},
+    }
+
+
 def cli_environment(environment):
     return provider_environment(environment, "kiro", None, {"api-key": "KIRO_API_KEY"})
 
@@ -38,7 +52,9 @@ def command(attempt_id, environment):
     assignment_endpoint(attempt_id, environment)
     model, effort = model_selection(environment)
     if effort not in KIRO_EFFORTS.get(model, ()):
-        raise ValueError("Kiro does not support this model and effort in Slice 14.")
+        raise ValueError(
+            f"Kiro does not support this model: {model} and effort: {effort}"
+        )
     brief_only = environment.get("HARNESS_WORKER_BRIEF_ONLY") == "1"
     trusted = "@worker/get_work_brief"
     if not brief_only:
@@ -125,4 +141,4 @@ def prepare_kiro(environment):
 
 
 if __name__ == "__main__":
-    sys.exit(main(__doc__, cli_environment, command, prepare_kiro))
+    sys.exit(main(__doc__, cli_environment, command, prepare_kiro, options))

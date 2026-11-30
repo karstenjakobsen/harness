@@ -72,6 +72,24 @@ For manually prepared attempts, use `--launch-config PATH` at startup.
 
 ## Saved goals and evidence
 
+For an approved start, use `get_worker_options` to discover the configured worker,
+models, per-model effort levels and workspace defaults through MCP. Its `status`
+is `available` with an `options` snapshot, or `unavailable` with a setup recovery
+message. A recorded advisory session can read this metadata but cannot prepare
+or launch. Workspace-only standalone stdio retains its three goal reads.
+
+Call `prepare_attempt` with the work item ID and a retry key; omit selection
+fields to use defaults. Supply model and effort together for an explicit override.
+The returned preparation includes the resolved worker/model/effort. Invalid new
+selections reserve nothing. An interrupted retry retains its original selection
+even after workspace preferences change. The catalog establishes image/CLI
+support, not provider account entitlement or successful execution.
+
+The worker-options audit extends the unversioned schema. Start a fresh workspace
+when upgrading from the preceding schema; existing databases are not migrated or
+reset. Current-schema runtime files missing only the options snapshot can be
+refreshed with `operator setup` without resetting their database.
+
 Goals have stable IDs, current status and numbered definition revisions. Use
 `get_goal_tree` for requirements, descendants and decisions, `get_goal_progress`
 for assessments, and `get_goal_activity` and `get_run` to inspect history.
@@ -134,7 +152,9 @@ key absent from the owner’s catalog history (HTTP 404). [Seed catalog](../skil
 
 ### Connect Kiro over local stdio
 
-After `make install`, register the configured operator in the selected workspace:
+`operator setup` registers the default `planner` in the selected workspace. If
+you have not run setup or use another operator name, register it explicitly after
+`make install`:
 
 ```sh
 operator register planner --workspace /absolute/path/to/workspace
@@ -165,7 +185,11 @@ absolute paths. The `-P -m` arguments require the Python executable shown below.
 ```
 
 Each connection starts a fresh recorded run and imports the committed skill
-catalog. A clean disconnect finishes that server's run; an abrupt process exit
+catalog. Recorded MCP sessions advertise skill discovery instructions to external
+clients. The goal-planning skill asks whether to start after saving a goal; approval
+covers delegation, preparation and launch without another question for each step.
+Skill edits require a Git commit and a fresh connection to import the new revision.
+A clean disconnect finishes that server's run; an abrupt process exit
 can leave it `unfinished`. No grant IDs or run IDs need to be copied. Kiro's own
 tool confirmation settings remain separate from Harness authority. A workspace-only
 stdio connection keeps its existing three goal reads without creating a run.

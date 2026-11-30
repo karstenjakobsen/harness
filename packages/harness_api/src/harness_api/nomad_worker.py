@@ -178,6 +178,7 @@ def render_nomad_worker_job(
         )
         if attempt.worker == "kiro":
             task_environment["KIRO_HOME"] = "/local/kiro-home"
+            task_environment["HOME"] = "/local/kiro-home"
     template = Environment(undefined=StrictUndefined).from_string(
         files("harness_api")
         .joinpath("templates/nomad_worker_job.json.j2")

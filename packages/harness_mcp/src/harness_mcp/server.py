@@ -57,6 +57,7 @@ from harness_api import (
     WorkArtifactContent,
     WorkAuthorizationError,
     WorkConflictError,
+    WorkerOptionsResult,
     WorkExecutionReview,
     WorkItem,
     WorkNotFoundError,
@@ -72,7 +73,12 @@ HARNESS_TOOLS = get_args(HarnessTool.__value__)
 WRITE_TOOLS = OPERATOR_WRITE_TOOLS
 HISTORY_TOOLS = ("get_goal_activity", "get_run")
 SKILL_TOOLS = ("list_skills", "read_skill")
-WORK_READ_TOOLS = ("get_goal_work", "inspect_attempt_execution", "read_work_artifact")
+WORK_READ_TOOLS = (
+    "get_goal_work",
+    "inspect_attempt_execution",
+    "read_work_artifact",
+    "get_worker_options",
+)
 RUN_REQUIRED_TOOLS = WRITE_TOOLS + HISTORY_TOOLS + SKILL_TOOLS + WORK_READ_TOOLS
 
 
@@ -92,7 +98,7 @@ class DelegationWorkspaceInput(WorkspaceInput):
 @dataclass
 class _Invocation:
     call: CallReference
-    supplied_fields: frozenset[str]
+    arguments: dict[str, Any]
     error_outcome: Literal["denied", "failed"] = "failed"
 
 
@@ -149,7 +155,15 @@ def _result_references(
 
 class HarnessServer(FastMCP):
     def __init__(self, api: GoalAPI, run_id: int | None) -> None:
-        super().__init__("harness_mcp")
+        super().__init__(
+            "harness_mcp",
+            instructions=(
+                "For goal planning or starting saved work, call list_skills and "
+                "read_skill for the relevant guidance before acting. The skill goal-planning is relevant."
+                if run_id is not None
+                else None
+            ),
+        )
         self._api = api
         self._run_id = run_id
         self._invocation: ContextVar[_Invocation | None] = ContextVar(
@@ -182,7 +196,13 @@ class HarnessServer(FastMCP):
                     tool,
                     target_goal_id=_positive_id(arguments.get(goal_field))
                     if tool
-                    not in ("list_goals", "create_goal", "get_run", *SKILL_TOOLS)
+                    not in (
+                        "list_goals",
+                        "create_goal",
+                        "get_run",
+                        "get_worker_options",
+                        *SKILL_TOOLS,
+                    )
                     else None,
                     target_revision=_positive_id(arguments.get(revision_field))
                     if revision_field
@@ -211,7 +231,7 @@ class HarnessServer(FastMCP):
                         content=[TextContent(type="text", text=str(error))],
                     )
                 )
-            invocation = _Invocation(call, frozenset(arguments))
+            invocation = _Invocation(call, arguments)
             token = self._invocation.set(invocation)
             try:
                 response = await dispatch(request)
@@ -360,7 +380,7 @@ def _definition_fields(
         {
             field: values[field]
             for field in GoalDefinitionChanges.__optional_keys__
-            & invocation.supplied_fields
+            & invocation.arguments.keys()
         },
     )
 
@@ -491,7 +511,10 @@ def create_server(
     )
     preparation_description = (
         "Prepare a saved work item with empty workspace input. Find it with get_goal_work. "
-        "Reuse the retry key after interruption. Pass the ready ID to launch_attempt."
+        "Read get_worker_options for supported models, effort levels and workspace defaults. "
+        "Omit worker/model/effort to use defaults, or supply model and effort together. "
+        "Reuse the retry key after interruption; saved selections survive changed defaults. "
+        "Pass the ready ID to launch_attempt."
     )
     if configured_worker is not None:
         preparation_description += (
@@ -504,19 +527,30 @@ def create_server(
     )
     def prepare_attempt(
         work_item_id: PositiveInteger,
-        worker: Literal["codex", "kiro"],
-        model: str,
-        effort: str,
         retry_key: str,
+        worker: Literal["codex", "kiro"] | None = None,
+        model: str | None = None,
+        effort: str | None = None,
     ) -> AttemptPreparation:
+        invocation = server.audited_invocation()
+        # FastMCP decodes the string "null" as None for nullable arguments.
         return work.prepare_attempt(
             work_item_id,
-            worker,
-            model,
-            effort,
+            invocation.arguments.get("worker"),
+            invocation.arguments.get("model"),
+            invocation.arguments.get("effort"),
             retry_key,
-            call=server.audited_invocation().call,
+            call=invocation.call,
         )
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def get_worker_options() -> WorkerOptionsResult:
+        """Discover the configured worker's model/effort catalog and defaults through MCP.
+
+        Reports image/CLI support, not provider account access or quota.
+        An unavailable result explains how to refresh setup. Creates no attempt or job.
+        """
+        return work.get_worker_options(call=server.audited_invocation().call)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
     def launch_attempt(attempt_id: str) -> LaunchResult:

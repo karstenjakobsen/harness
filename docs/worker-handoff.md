@@ -28,6 +28,12 @@ pinned image references. The selected provider key is required. Setup saves the
 other key when its environment variable is present. Worker MCP still requires a
 separate credential for each attempt.
 
+After verifying and saving the runtime, setup registers the default `planner`
+operator under `admin` in the selected workspace. An existing planner keeps its
+numeric ID and mission. Registration authorizes its named local MCP sessions;
+setup's readiness summary includes the operator name. Other operator names still
+use `operator register NAME`.
+
 Rerun with the same settings to reuse the service and workspace. Setup verifies
 the service's working directory and full start command before reuse. If a saved
 key or runtime differs, review the change and run again with `--replace` to accept
@@ -41,6 +47,50 @@ setup with `systemctl --user status UNIT` or `journalctl --user -u UNIT`.
 Stop just that workspace's service with `systemctl --user stop UNIT` once its
 workers are finished. Rerun setup if the service is no longer running. A port
 conflict is reported with the reserved workspace port.
+
+## Worker models and defaults
+
+Setup runs `harness-worker options` in the selected digest-pinned image with
+networking disabled and no provider or attempt credentials. It saves the result
+as `.harness/worker-options.json`, including worker, image, CLI source, UTC
+observation time, `models` (`id` and `efforts`) and `defaults` (`model`, `effort`).
+Kiro uses its worker-owned model/effort catalog, with its first model and low
+effort as initial defaults. Codex uses `codex debug models --bundled`, selecting
+the first model with reasoning levels and medium effort when supported, otherwise
+its first effort. These are initial workspace preferences, not account access
+checks or provider recommendations.
+
+Read them through MCP:
+
+```sh
+operator call --operator planner get_worker_options
+operator setup --model MODEL_FROM_OPTIONS --effort EFFORT_FROM_OPTIONS --replace
+```
+
+An identical setup rerun preserves owner preferences and the original matching
+snapshot. A same-worker image update with `--replace` retains those preferences
+when the new catalog supports them. If it does not, setup stops before publishing;
+supply a supported `--model`/`--effort` pair to replace them explicitly. Switching
+workers uses the new worker's defaults unless an override is supplied.
+Changed saved defaults require `--replace`. Model and effort overrides
+must be supplied together. A missing, malformed or mismatched snapshot returns
+`status=unavailable` from MCP and tells the owner to refresh setup; invalid saved
+metadata may require `--replace`. Discovery never starts a container, reads a
+provider key or contacts a provider. It exposes no private paths or credentials.
+
+For manual runtime provisioning, capture the same `harness-worker options`
+protocol from the selected image and save a public `WorkerOptions` snapshot with
+that image digest and the UTC observation time beside `worker-runtime.json`.
+Both bare `sha256:…` and `repository@sha256:…` image references are supported;
+the options and runtime must contain the same reference.
+The public type validates catalog shape and defaults. Explicit preparation
+arguments still require a matching snapshot for early validation. Preference
+and observation-time changes do not change execution bindings; retries use saved
+selections, and real runtime/image changes still conflict.
+
+This slice extends the unversioned SQLite schema to audit workspace option reads.
+Use a fresh workspace when moving from an older schema. Refreshing only a missing
+options file on the current schema needs no database reset.
 
 ## Build worker images manually
 
@@ -142,7 +192,7 @@ and use the returned work item ID:
 ```sh
 operator register builder
 operator call --operator builder prepare_attempt --json \
-  '{"work_item_id":1,"worker":"codex","model":"gpt-5.4","effort":"medium","retry_key":"hello-attempt"}'
+  '{"work_item_id":1,"retry_key":"hello-attempt"}'
 operator call --operator builder launch_attempt --json '{"attempt_id":"RETURNED_ATTEMPT_ID"}'
 ```
 
@@ -155,6 +205,15 @@ ready record only after the writable scratch and read-only private volume both
 match on the configured client. Launch reads that record in a fresh process.
 Owner-prepared attempts still use the existing `--launch-config` option.
 
+Read `get_worker_options` before choosing execution settings. Omitted settings
+use workspace defaults; explicit model/effort overrides must come as a pair.
+Actual JSON `null` also uses defaults; the string `"null"` is a literal selection
+and must match the advertised catalog.
+Unknown models and unsupported pairs fail before reserving an attempt or creating
+runtime resources. Preparation returns its saved worker/model/effort. Reusing a
+retry key without settings recovers that original selection after a defaults
+change; explicitly different settings under the same key conflict.
+
 After interrupted preparation, the same active registration can rerun the
 request with the same key, input and runtime. It reuses the attempt and staged
 credential, verifies each existing volume by name, node, path and access mode,
@@ -164,6 +223,17 @@ matches an active grant. After revocation or replacement, the owner can stage a
 credential with an active grant, or the operator can use a new key for a new
 attempt. The runtime retains resources for authorized resumption and leaves
 teardown to the owner.
+
+Preparation waits up to 30 seconds for each pending volume to become ready,
+rechecking its node, path and access mode on every response. A timeout or a
+non-pending failure state returns `Nomad volume is not ready`; retry the same
+preparation key and inputs after checking the client. This error does not submit
+a worker job, and creating another attempt does not repair it.
+
+Kiro tasks use the writable allocation directory `/local/kiro-home` for both
+`HOME` and `KIRO_HOME`. This lets Kiro initialize its user files when the task's
+numeric UID has no account or writable home in the image. The worker creates
+that directory privately before starting Kiro; it stays outside submitted scratch.
 
 From the goal ID, `get_goal_work` returns the brief's committing call, the
 attempt's reservation and ready calls, and any original launch fact. Use

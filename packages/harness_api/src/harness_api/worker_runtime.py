@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from http.client import HTTPException
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import monotonic, sleep
 from urllib.parse import quote, urlsplit
 
 from .models.launch import LaunchPreparationError, PreparedLaunch
@@ -20,6 +21,8 @@ from .nomad_worker import (
     NomadWorkerRuntimeBinding,
     render_nomad_worker_job,
 )
+
+VOLUME_READY_TIMEOUT = 30
 
 
 @dataclass(frozen=True)
@@ -233,11 +236,21 @@ def _ensure_volume(backend, name: str, node_id: str, path: Path, mode: str) -> N
         volume = backend._request(
             "PUT", "volume/host/register", {"Volume": request}, follow_redirects=False
         )["Volume"]
-    if any(volume.get(key) != value for key, value in request.items()):
-        raise LaunchPreparationError(
-            "A Nomad volume does not match the saved node, path or access mode."
-        )
-    if volume.get("State") != "ready":
-        raise LaunchPreparationError(
-            "Nomad volume is not ready. Retry the same preparation."
+    deadline = monotonic() + VOLUME_READY_TIMEOUT
+    while True:
+        if any(volume.get(key) != value for key, value in request.items()):
+            raise LaunchPreparationError(
+                "A Nomad volume does not match the saved node, path or access mode."
+            )
+        if volume.get("State") == "ready":
+            return
+        if volume.get("State") != "pending" or monotonic() >= deadline:
+            raise LaunchPreparationError(
+                "Nomad volume is not ready. Retry the same preparation."
+            )
+        sleep(min(0.5, max(0, deadline - monotonic())))
+        volume = backend._request(
+            "GET",
+            "volume/host/" + quote(volume["ID"], safe=""),
+            follow_redirects=False,
         )

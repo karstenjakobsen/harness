@@ -12,7 +12,8 @@ members = ["packages/harness_api", "packages/harness_mcp", "packages/harness_ope
 [tool.pytest.ini_options]
 pythonpath = ["packages/harness_api/tests", "packages/harness_operator/tests"]
 markers = [
-    "live: requires a signed-in Codex session and the real MCP server",
+    "live: requires a signed-in operator client and the real MCP server",
+    "kiro: requires the signed-in Kiro CLI as operator client",
     "nomad: runs workloads on the development Nomad cluster",
 ]
 testpaths = ["packages/harness_api/tests", "packages/harness_mcp/tests", "packages/harness_operator/tests"]

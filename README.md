@@ -22,7 +22,12 @@ require a compatible installed Codex CLI and existing sign-in. Use
 
 On a supported Linux host, export `KIRO_API_KEY` and run `operator setup` to
 prepare local worker execution. To configure Codex, export `OPENAI_API_KEY` and
-run `operator setup --worker codex`. Both commands accept `--workspace PATH`.
+run `operator setup --worker codex`. Both commands accept `--workspace PATH`
+and register the default `planner` operator in that workspace if it is missing.
+Setup reports the default worker model and effort. Read supported choices with
+`operator call --operator planner get_worker_options`; change preferences with
+`operator setup --model MODEL --effort EFFORT --replace`. Model/effort discovery
+uses the pinned worker image's catalog, not provider account entitlement.
 See [worker runtime setup](docs/worker-handoff.md#set-up-a-local-worker-runtime)
 for host prerequisites, reruns, and credential rotation.
 

@@ -1,10 +1,13 @@
 """Slice 24 cold acceptance through CLI setup and the shipped stdio process."""
 
 import sqlite3
+import sys
 from contextlib import closing
 
 import pytest
 from launch_support import owner_command
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 from test_list_goals import workspace_client
 
 from harness_api import (
@@ -32,6 +35,35 @@ def assert_no_grants(workspace):
             "work_attempt_grants",
         ):
             assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+
+
+@pytest.mark.anyio
+async def test_named_initialization_guides_external_clients_to_operator_skills(
+    tmp_path,
+):
+    owner_command(tmp_path, "register", "planner")
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=operator_mcp_arguments(workspace=tmp_path, operator_name="planner"),
+    )
+    async with (
+        stdio_client(parameters) as (reader, writer),
+        ClientSession(reader, writer) as session,
+    ):
+        initialized = await session.initialize()
+        assert initialized.instructions
+        assert "list_skills" in initialized.instructions
+        assert "read_skill" in initialized.instructions
+        catalog = await session.call_tool("list_skills", {})
+        planning = next(
+            skill
+            for skill in catalog.structuredContent["skills"]
+            if skill["id"] == "goal-planning"
+        )
+        guidance = await session.call_tool(
+            "read_skill", {"id": planning["id"], "revision": planning["revision"]}
+        )
+        assert not guidance.isError
 
 
 @pytest.mark.anyio
@@ -159,6 +191,36 @@ async def test_advisory_discovery_and_direct_writes_remain_denied(tmp_path):
     print(
         "Cold advisory: workspace-only and recorded advisory discovery/direct invocation denied; attached run lifecycle remains with caller"
     )
+
+
+@pytest.mark.anyio
+async def test_worker_options_read_is_recorded_and_does_not_grant_writes(tmp_path):
+    api = GoalAPI(tmp_path / DATABASE_PATH)
+    run = api.start_run()
+    args = operator_mcp_arguments(workspace=tmp_path, run_id=run["id"])[3:]
+    async with workspace_client(tmp_path, *args) as session:
+        tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+        assert tools["get_worker_options"].annotations.readOnlyHint
+        assert not set(OPERATOR_WRITE_TOOLS) & tools.keys()
+        options = await session.call_tool("get_worker_options", {})
+        assert (
+            not options.isError and options.structuredContent["status"] == "unavailable"
+        )
+        assert (
+            api.get_run(run["id"])["calls"][0]["work_read"] == options.structuredContent
+        )
+        assert (
+            await session.call_tool("get_worker_options", {"workspace": "/another"})
+        ).isError
+        denied = await session.call_tool(
+            "prepare_attempt", {"work_item_id": 1, "retry_key": "denied"}
+        )
+        assert denied.isError
+    assert [call["outcome"] for call in api.get_run(run["id"])["calls"]] == [
+        "returned",
+        "denied",
+        "denied",
+    ]
 
 
 @pytest.mark.parametrize(

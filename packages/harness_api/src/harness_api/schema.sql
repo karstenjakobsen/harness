@@ -173,7 +173,7 @@ CREATE TABLE run_calls (
     sequence INTEGER NOT NULL CHECK (sequence > 0),
     tool TEXT NOT NULL CHECK (tool IN (
         'list_goals', 'get_goal_tree', 'get_goal_progress', 'complete_goal', 'create_goal', 'create_subgoal', 'revise_goal',
-        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'prepare_attempt', 'launch_attempt', 'get_goal_work', 'inspect_attempt_execution', 'read_work_artifact'
+        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'prepare_attempt', 'launch_attempt', 'get_goal_work', 'inspect_attempt_execution', 'read_work_artifact', 'get_worker_options'
     )),
     -- Requested IDs can be invalid or belong to a different owner.
     target_work_item_id INTEGER CHECK (target_work_item_id IS NULL OR (target_work_item_id > 0 AND tool = 'prepare_attempt')),
@@ -530,7 +530,7 @@ BEGIN SELECT RAISE(ABORT, 'Launch call results are immutable'); END;
 CREATE TABLE run_call_work_reads (
     run_id INTEGER NOT NULL,
     sequence INTEGER NOT NULL,
-    goal_id INTEGER NOT NULL REFERENCES goals(id),
+    goal_id INTEGER REFERENCES goals(id),
     result TEXT NOT NULL CHECK (json_type(result) = 'object'),
     PRIMARY KEY (run_id, sequence),
     FOREIGN KEY (run_id, sequence) REFERENCES run_calls(run_id, sequence)

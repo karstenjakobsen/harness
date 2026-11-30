@@ -138,3 +138,52 @@ def test_kiro_saved_login_rejection_and_brief_probe(monkeypatch, runtime_environ
     )
     assert argv[argv.index("--trust-tools") + 1] == "@worker/get_work_brief"
     assert argv[-1] == worker["BRIEF_INSTRUCTION"]
+
+
+@pytest.mark.parametrize("engine", ["kiro", "codex"])
+def test_worker_options_need_no_auth_and_share_the_worker_validation(
+    monkeypatch, engine
+):
+    monkeypatch.syspath_prepend(str(ENTRYPOINT.parent))
+    worker = runpy.run_path(str(ENTRYPOINT.parent / f"{engine}_worker.py"))
+    calls = []
+
+    def output(argv, environment):
+        calls.append(argv)
+        if "--bundled" in argv:
+            return json.dumps(
+                {
+                    "models": [
+                        {
+                            "slug": "bundled-model",
+                            "supported_reasoning_levels": [
+                                {"effort": "low"},
+                                {"effort": "medium"},
+                            ],
+                        }
+                    ]
+                }
+            )
+        return f"{engine}-cli fixture"
+
+    monkeypatch.setitem(worker["options"].__globals__, "cli_output", output)
+    options = worker["options"]({})
+    assert options["worker"] == engine
+    assert options["source"].startswith(f"{engine}-cli fixture")
+    assert options["defaults"]["model"] in {model["id"] for model in options["models"]}
+    if engine == "kiro":
+        assert {
+            model["id"]: set(model["efforts"]) for model in options["models"]
+        } == worker["KIRO_EFFORTS"]
+    else:
+        worker["prepare_codex"](
+            {"HARNESS_WORKER_MODEL": "bundled-model", "HARNESS_WORKER_EFFORT": "medium"}
+        )
+        with pytest.raises(ValueError, match="does not support"):
+            worker["prepare_codex"](
+                {
+                    "HARNESS_WORKER_MODEL": "bundled-model",
+                    "HARNESS_WORKER_EFFORT": "high",
+                }
+            )
+        assert ["codex", "debug", "models", "--bundled"] in calls

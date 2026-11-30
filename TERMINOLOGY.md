@@ -19,6 +19,8 @@ operations and their contracts, see the [catalog](CATALOG.md), [operator guide](
 | Schema snapshot | The table definitions, constraints and initial system user used to initialize an empty database. [Schema](packages/harness_api/src/harness_api/schema.sql) |
 | Harness API | The public Python models `UserAPI`, `OperatorAPI`, `GoalAPI`, `SkillAPI` and `WorkAPI`, called by the HTTP, CLI and MCP adapters. [Catalog](CATALOG.md#public-python-and-http-interfaces) |
 | Worker | A separate Codex or Kiro session executing one attempt in an externally launched workload. It reads its assignment and submits a file through worker MCP. |
+| Worker options | A non-secret capability snapshot observed from one pinned worker image: CLI source, observation time, model IDs, per-model effort levels and workspace defaults. CLI compatibility does not establish provider account access, quota or availability. |
+| Workspace worker defaults | The owner's preferred model/effort pair for the configured worker. Omitted selections use this pair when reserving a new attempt; retries retain their original resolved selection. The operator client's model is independent of the worker's model. |
 
 ## Identity and attribution
 

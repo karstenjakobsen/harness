@@ -55,8 +55,11 @@ delegate_work against the current goal revision. Use a distinct key per intended
 brief and reuse its key and inputs after uncertain delivery. Workspace input is
 a request, not repository access authority. Delegation prepares no attempt.
 For a launch request, find the saved brief with get_goal_work. If it needs an
-attempt, prepare_attempt can stage empty workspace input on the configured worker
-runtime. Reuse its retry key and settings after interruption. When you decide to
+attempt, read get_worker_options for the worker catalog and defaults through MCP.
+Do not search files or shell commands for model or effort settings. Report missing
+options with their setup recovery action. prepare_attempt can stage empty workspace
+input; omit worker/model/effort to use defaults or supply an advertised model and
+effort together. Reuse its retry key and settings after interruption. When you decide to
 launch, pass the ready attempt ID to launch_attempt. Report the recorded scheduler
 outcome. Replay never dispatches again.
 Complete goals only when existing cited observations satisfy the reviewed

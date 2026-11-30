@@ -28,6 +28,7 @@ type HarnessTool = Literal[
     "get_goal_work",
     "inspect_attempt_execution",
     "read_work_artifact",
+    "get_worker_options",
 ]
 type DefinitionAction = Literal[
     "create_goal", "create_subgoal", "revise_goal", "plan_goals"
@@ -410,7 +411,12 @@ def run_calls(
                     "resolved_attempt_id": row["resolved_attempt_key"],
                 }
                 if row["tool"]
-                in ("get_goal_work", "inspect_attempt_execution", "read_work_artifact")
+                in (
+                    "get_goal_work",
+                    "inspect_attempt_execution",
+                    "read_work_artifact",
+                    "get_worker_options",
+                )
                 else {}
             ),
             **(
@@ -465,6 +471,7 @@ def run_calls(
                 "get_goal_work",
                 "inspect_attempt_execution",
                 "read_work_artifact",
+                "get_worker_options",
             )
             else None,
             returned_history=json.loads(row["returned_history"])

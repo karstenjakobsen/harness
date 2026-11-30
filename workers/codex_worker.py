@@ -57,20 +57,40 @@ def command(attempt_id, environment):
     ]
 
 
+def options(environment):
+    catalog = json.loads(
+        cli_output(["codex", "debug", "models", "--bundled"], environment)
+    )
+    models = [
+        {
+            "id": entry["slug"],
+            "efforts": [
+                level["effort"] for level in entry["supported_reasoning_levels"]
+            ],
+        }
+        for entry in catalog["models"]
+        if entry["supported_reasoning_levels"]
+    ]
+    first = models[0]
+    return {
+        "worker": "codex",
+        "source": cli_output(["codex", "--version"], environment) + " bundled-catalog",
+        "models": models,
+        "defaults": {
+            "model": first["id"],
+            "effort": "medium" if "medium" in first["efforts"] else first["efforts"][0],
+        },
+    }
+
+
 def prepare_codex(environment):
     if not environment.get("HARNESS_WORKER_MODEL"):
         return
     model = environment["HARNESS_WORKER_MODEL"]
     effort = environment["HARNESS_WORKER_EFFORT"]
-    catalog = json.loads(
-        cli_output(["codex", "debug", "models", "--bundled"], environment)
-    )
     if not any(
-        entry["slug"] == model
-        and any(
-            level["effort"] == effort for level in entry["supported_reasoning_levels"]
-        )
-        for entry in catalog["models"]
+        entry["id"] == model and effort in entry["efforts"]
+        for entry in options(environment)["models"]
     ):
         raise ValueError(
             "The bundled Codex catalog does not support this model and effort."
@@ -78,4 +98,4 @@ def prepare_codex(environment):
 
 
 if __name__ == "__main__":
-    sys.exit(main(__doc__, cli_environment, command, prepare_codex))
+    sys.exit(main(__doc__, cli_environment, command, prepare_codex, options))

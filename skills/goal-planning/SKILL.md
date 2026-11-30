@@ -1,7 +1,7 @@
 # Goal planning
 
-Use this when the owner asks you to save an outcome as a goal and plan it. Harness
-enforces what your grant allows; this guide covers how to plan well within it.
+Use this when the owner asks you to save an outcome as a goal, plan it, or start
+its work. Harness enforces your session's authority.
 
 ## 1. Check what already exists
 
@@ -53,3 +53,46 @@ Report each saved goal's ID, revision, status and parent exactly as the tool
 results returned them, so the owner can check the plan with `get_goal_tree`. Say
 when you chose a root alone and why. Anything you only describe in your reply is a
 proposal with no saved revision.
+
+End the reply by asking, "Should I start work now?" A request to save a goal
+does not itself authorize execution, but it should receive this offer. If the
+owner already asked to start or launch, proceed without asking again. An explicit
+restriction such as "just save it; do not start" or "delegate only" means stop
+at that requested boundary.
+
+## 6. Carry start approval through launch
+
+A yes to that question authorizes delegation, preparation and launch for the
+agreed work. Continue through those steps without asking for each one separately.
+
+For a named operator with the execution tools available:
+
+1. Read `get_goal_work` for the goal and reuse an existing brief that matches its
+   current revision and agreed deliverable. Otherwise call `delegate_work` with
+   that revision, a concrete brief, workspace input and a distinct retry key.
+   New standalone files can use null `source_path` and `base_sha`. Repository
+   input requires separate runtime preparation; do not replace it with empty
+   input to make automatic preparation work.
+2. Call `get_worker_options` to read the configured worker, supported models,
+   effort levels and workspace defaults through MCP. If options are unavailable,
+   report the tool's setup recovery action and stop. Do not search source files,
+   runtime files or historical scripts for model/effort values, and do not ask
+   the owner to choose them when valid defaults exist. The catalog reports image
+   support; provider access and quota may still fail at execution time.
+3. Reuse a suitable prepared attempt or call `prepare_attempt` with the returned
+   work item ID and a distinct preparation retry key. Omit worker/model/effort to
+   use workspace defaults. If the work benefits from another advertised selection,
+   supply model and effort together. An interrupted retry with omitted settings
+   retains its original selection even if the workspace defaults changed.
+4. Once preparation returns a ready record, call `launch_attempt` with its exact
+   `attempt_id`. Goal IDs, work item IDs and attempt IDs are different identities;
+   never construct an attempt ID from either numeric ID.
+5. Report the attempt ID, resolved worker/model/effort and recorded launch outcome. Scheduler confirmation is
+   submission evidence; review the worker's delivery before considering completion.
+
+After interrupted preparation, reuse the same key and inputs to resume the same
+attempt. For a volume-not-ready error, allow a short delay before retrying once;
+if readiness still fails, report the blocker and preserve the reservation for
+resumption. Do not create replacement attempts to bypass a readiness failure.
+Missing runtime, unsupported input or insufficient authority is a blocker to
+report, not a reason to ask the owner to authorize the same start again.

@@ -1,6 +1,6 @@
 kind: skill
 id: goal-planning
-revision: 1
+revision: 3
 name: Goal planning
-description: Save a requested outcome as a goal and decide whether it needs draft subgoals, using the planning tools your grant exposes.
+description: Save and plan a requested goal, offer to start work, and carry approval through delegation, preparation and launch using the available operator tools.
 author: Harness

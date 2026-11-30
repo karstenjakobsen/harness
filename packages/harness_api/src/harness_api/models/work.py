@@ -26,6 +26,7 @@ from ..database import (
 )
 from ..execution import WorkloadStatus
 from ..nomad_identity import nomad_job_path, normalize_nomad_address
+from ..worker_options import WorkerOptions, WorkerOptionsResult
 from .accounts import active_registration
 from .activity import (
     CallReference,
@@ -428,7 +429,10 @@ class WorkAPI(WorkspaceDatabase):
 
     @staticmethod
     def _review_call(
-        db: sqlite3.Connection, call: CallReference | None, tool: str, target: int | str
+        db: sqlite3.Connection,
+        call: CallReference | None,
+        tool: str,
+        target: int | str | None,
     ) -> None:
         if call is None:
             return
@@ -437,11 +441,12 @@ class WorkAPI(WorkspaceDatabase):
             "get_goal_work": "target_goal_id",
             "inspect_attempt_execution": "target_attempt_id",
             "read_work_artifact": "target_artifact_id",
+            "get_worker_options": None,
         }[tool]
         if (
             context["run_outcome"] != "unfinished"
             or context["tool"] != tool
-            or context[field] != target
+            or (field is not None and context[field] != target)
         ):
             raise WorkAuthorizationError(
                 "The recorded review call does not match this action and target."
@@ -451,7 +456,7 @@ class WorkAPI(WorkspaceDatabase):
     def _save_review(
         db: sqlite3.Connection,
         call: CallReference | None,
-        goal_id: int,
+        goal_id: int | None,
         result: Mapping[str, Any],
     ) -> None:
         if call is None:
@@ -692,10 +697,14 @@ class WorkAPI(WorkspaceDatabase):
     def _preparation_result(
         row: sqlite3.Row, attempt: WorkAttempt
     ) -> AttemptPreparation:
+        selection = json.loads(row["prepared"])["selection"]
         return AttemptPreparation(
             attempt_id=attempt["id"],
             work_item_id=attempt["work_item_id"],
             operator_id=row["operator_id"],
+            worker=selection["worker"],
+            model=selection["model"],
+            effort=selection["effort"],
             originating_call=CallReference(
                 run_id=row["run_id"], sequence=row["sequence"]
             ),
@@ -706,6 +715,34 @@ class WorkAPI(WorkspaceDatabase):
             if row["ready_at"] is not None
             else None,
         )
+
+    def get_worker_options(
+        self, *, call: CallReference | None = None
+    ) -> WorkerOptionsResult:
+        """Read the selected workspace's observed catalog; record no execution resources."""
+        from ..worker_runtime import WorkerRuntime
+
+        with self._review_transaction(call) as db:
+            self._review_call(db, call, "get_worker_options", None)
+            try:
+                runtime = WorkerRuntime.read(self._path.parent / "worker-runtime.json")
+                options = WorkerOptions.read(
+                    self._path.parent / "worker-options.json",
+                    runtime.worker,
+                    runtime.image,
+                )
+            except LaunchPreparationError:
+                result = WorkerOptionsResult(
+                    status="unavailable",
+                    options=None,
+                    message="Worker options are unavailable or invalid for this workspace. Run operator setup to refresh them.",
+                )
+            else:
+                result = WorkerOptionsResult(
+                    status="available", options=options, message=None
+                )
+            self._save_review(db, call, None, result)
+        return result
 
     def configured_worker(self) -> Literal["codex", "kiro"] | None:
         """Expose just the configured worker kind for operator tool discovery."""
@@ -744,10 +781,10 @@ class WorkAPI(WorkspaceDatabase):
     def prepare_attempt(
         self,
         work_item_id: int,
-        worker: str,
-        model: str,
-        effort: str,
-        retry_key: str,
+        worker: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+        retry_key: str = "",
         *,
         call: CallReference,
     ) -> AttemptPreparation:
@@ -764,13 +801,15 @@ class WorkAPI(WorkspaceDatabase):
             raise WorkValidationError(
                 "A nonempty preparation retry key of at most 256 characters is required."
             )
+        if (model is None) != (effort is None):
+            raise WorkValidationError(
+                "Supply model and effort together, or omit both to use workspace defaults."
+            )
         with self._connection("ro") as db:
             db.execute("BEGIN")
             self._preparation_authority(db, call, work_item_id)
         runtime = WorkerRuntime.read(self._path.parent / "worker-runtime.json")
         configuration = json.dumps(asdict(runtime), sort_keys=True)
-        # Plan before reserving so invalid input cannot create an attempt.
-        planned = runtime.plan(f"harness-{uuid4().hex}", worker, model, effort)
         with self._write() as db:
             operator_id = self._preparation_authority(db, call, work_item_id)
             row = db.execute(
@@ -781,6 +820,13 @@ class WorkAPI(WorkspaceDatabase):
                 (operator_id, retry_key),
             ).fetchone()
             if row is None:
+                options = WorkerOptions.read(
+                    self._path.parent / "worker-options.json",
+                    runtime.worker,
+                    runtime.image,
+                )
+                selection = options.select(worker, model, effort)
+                planned = runtime.plan(f"harness-{uuid4().hex}", **selection)
                 if db.execute(
                     "SELECT 1 FROM attempt_preparations WHERE run_id = ? AND sequence = ?",
                     (call["run_id"], call["sequence"]),
@@ -834,8 +880,12 @@ class WorkAPI(WorkspaceDatabase):
                         "Configured runtime or Nomad destination differs from the reserved preparation."
                     )
                 if row["work_item_id"] != work_item_id or any(
-                    preparation.selection[key] != planned.selection[key]
-                    for key in ("worker", "model", "effort")
+                    value is not None and preparation.selection[key] != value
+                    for key, value in (
+                        ("worker", worker),
+                        ("model", model),
+                        ("effort", effort),
+                    )
                 ):
                     raise WorkConflictError(
                         "Retry key already belongs to a different preparation request."

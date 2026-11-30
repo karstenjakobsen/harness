@@ -4,11 +4,13 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import sqlite3
 import subprocess
 import sysconfig
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -18,9 +20,11 @@ from test_planning_live import tool_results
 from harness_api import (
     DATABASE_PATH,
     GoalAPI,
+    LaunchPreparationError,
     UserAPI,
     WorkAPI,
     WorkAuthorizationError,
+    WorkerOptions,
     WorkNotFoundError,
     WorkspaceStorageError,
     WorkValidationError,
@@ -29,6 +33,42 @@ from harness_mcp.startup import operator_mcp_arguments
 
 pytest_plugins = ("test_nomad",)
 QUESTION = "Launch the work we just delegated for goal 1."
+
+
+def reads_installed_skill(command):
+    argv = shlex.split(command)
+    if (
+        len(argv) == 3
+        and Path(argv[0]).name in ("bash", "sh")
+        and argv[1] in ("-c", "-lc")
+    ):
+        argv = shlex.split(argv[2])
+    if len(argv) != 2 or argv[0] != "cat":
+        return False
+    path = Path(argv[1]).resolve()
+    home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve()
+    return path.name == "SKILL.md" and any(
+        path.is_relative_to(home / root) for root in ("plugins/cache", "skills")
+    )
+
+
+@pytest.mark.parametrize(
+    "command, allowed",
+    [
+        ("cat {skill}", True),
+        ("bash -lc 'cat {skill}'", True),
+        ("rg model .", False),
+        ("cat .harness/worker-options.json", False),
+        ("bash -lc 'cat {skill}; cat .harness/worker-runtime.json'", False),
+        ("cat /tmp/SKILL.md", False),
+    ],
+)
+def test_discovery_trace_allows_only_installed_skill_reads(
+    command, allowed, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    skill = tmp_path / "plugins/cache/example/skills/example/SKILL.md"
+    assert reads_installed_skill(command.format(skill=skill)) is allowed
 
 
 @pytest.fixture
@@ -104,7 +144,179 @@ def handoff(tmp_path, cluster):
     }
     path = (workspace / DATABASE_PATH).with_name("worker-runtime.json")
     path.write_text(json.dumps(config))
+    options = WorkerOptions(
+        worker="codex",
+        image=config["image"],
+        source="codex-cli/fixture",
+        observed_at="2026-11-30 10:00:00",
+        models=[
+            {"id": "gpt-5.4", "efforts": ["low", "medium", "high"]},
+            {"id": "gpt-5.5", "efforts": ["medium"]},
+        ],
+        defaults={"model": "gpt-5.4", "effort": "medium"},
+    )
+    path.with_name("worker-options.json").write_text(json.dumps(asdict(options)))
     return workspace, cli, call, item, planner, builder, config, path
+
+
+def test_prepare_waits_for_both_volumes_before_reporting_ready(handoff, cluster):
+    workspace, _, call, item, _, _, _, _ = handoff
+    state = cluster[4]
+    state["volume_ready_after_reads"] = 2
+    prepared = call(
+        "prepare_attempt",
+        {
+            "work_item_id": item["id"],
+            "worker": "codex",
+            "model": "gpt-5.4",
+            "effort": "medium",
+            "retry_key": "wait-for-volumes",
+        },
+    )
+    assert prepared["ready_at"]
+    assert len(state["volume_registrations"]) == 2
+    assert list(state["volume_reads"].values()) == [2, 2]
+    assert len(WorkAPI(workspace / DATABASE_PATH).list_attempts(item["id"])) == 1
+    assert not cluster[2]
+
+
+@pytest.mark.parametrize("worker", ["codex", "kiro"])
+def test_options_defaults_retry_and_launch_through_mcp(handoff, cluster, worker):
+    workspace, _, call, item, _, _, config, path = handoff
+    if worker == "kiro":
+        config.update(worker="kiro", auth="api-key")
+        path.write_text(json.dumps(config))
+    options_path = path.with_name("worker-options.json")
+    snapshot = json.loads(options_path.read_text())
+    snapshot["worker"] = worker
+    options_path.write_text(json.dumps(snapshot))
+    exposed = call("get_worker_options", {})
+    assert exposed["status"] == "available" and exposed["options"] == snapshot
+    arguments = {"work_item_id": item["id"], "retry_key": "default-attempt"}
+    cluster[4]["lose_volume_reply"] = True
+    assert "interrupted" in call("prepare_attempt", arguments, succeeds=False)
+    [reserved] = WorkAPI(workspace / DATABASE_PATH).list_attempts(item["id"])
+    snapshot["defaults"] = {"model": "gpt-5.5", "effort": "medium"}
+    snapshot["observed_at"] = "2026-12-01 10:00:00"
+    options_path.write_text(json.dumps(snapshot))
+    prepared = call("prepare_attempt", arguments)
+    assert prepared["attempt_id"] == reserved["id"]
+    assert (prepared["worker"], prepared["model"], prepared["effort"]) == (
+        worker,
+        "gpt-5.4",
+        "medium",
+    )
+    assert "different preparation" in call(
+        "prepare_attempt", arguments | snapshot["defaults"], succeeds=False
+    )
+    launched = call("launch_attempt", {"attempt_id": prepared["attempt_id"]})
+    replay = call("launch_attempt", {"attempt_id": prepared["attempt_id"]})
+    assert launched["launch"]["outcome"] == "confirmed"
+    assert replay["launch"] == launched["launch"] and len(cluster[2]) == 1
+    selected = call(
+        "prepare_attempt", arguments | {"retry_key": "explicit", **snapshot["defaults"]}
+    )
+    assert selected["model"] == "gpt-5.5" and selected["effort"] == "medium"
+    assert GoalAPI(workspace / DATABASE_PATH).get_goal(1)["status"] == "draft"
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"model": "unknown", "effort": "low"},
+        {"model": "gpt-5.4", "effort": "ultra"},
+        {"model": "gpt-5.5", "effort": "low"},
+        {"model": "gpt-5.4"},
+        {"effort": "low"},
+        {"worker": "kiro"},
+        {"worker": "null"},
+        {"model": "null", "effort": "null"},
+        {"worker": "null", "model": "null", "effort": "null"},
+        {"model": " null ", "effort": " null "},
+    ],
+)
+def test_invalid_selection_makes_no_reservation_or_runtime_resources(
+    handoff, cluster, selection
+):
+    workspace, _, call, item, _, _, config, _ = handoff
+    call(
+        "prepare_attempt",
+        {"work_item_id": item["id"], "retry_key": "invalid", **selection},
+        succeeds=False,
+    )
+    assert WorkAPI(workspace / DATABASE_PATH).list_attempts(item["id"]) == []
+    assert list(Path(config["scratch_root"]).iterdir()) == []
+    assert list(Path(config["runtime_root"]).iterdir()) == []
+    assert not cluster[4]["volume_registrations"] and not cluster[2]
+
+
+@pytest.mark.parametrize("literal_null", [False, True])
+def test_prepare_distinguishes_null_values_from_literal_strings(handoff, literal_null):
+    _, _, call, item, _, _, _, path = handoff
+    options_path = path.with_name("worker-options.json")
+    snapshot = json.loads(options_path.read_text())
+    snapshot["models"].append({"id": "null", "efforts": ["null"]})
+    options_path.write_text(json.dumps(snapshot))
+    selection = {
+        "model": "null" if literal_null else None,
+        "effort": "null" if literal_null else None,
+    }
+    prepared = call(
+        "prepare_attempt",
+        {"work_item_id": item["id"], "retry_key": "null-selection", **selection},
+    )
+    expected = selection if literal_null else snapshot["defaults"]
+    assert (prepared["model"], prepared["effort"]) == (
+        expected["model"],
+        expected["effort"],
+    )
+
+
+@pytest.mark.parametrize("failure", ["timeout", "changed-volume"])
+def test_volume_wait_failure_keeps_preparation_resumable(
+    handoff, cluster, monkeypatch, failure
+):
+    workspace, _, _, item, _, _, _, _ = handoff
+    state = cluster[4]
+    state["volume_ready_after_reads"] = 2
+    if failure == "timeout":
+        monkeypatch.setattr("harness_api.worker_runtime.VOLUME_READY_TIMEOUT", 0)
+        message = "not ready"
+    else:
+
+        def change_volume():
+            for volume in state["volumes"].values():
+                volume["HostPath"] = "/another/path"
+
+        state["on_read"] = change_volume
+        message = "does not match"
+    goals, work = GoalAPI(workspace / DATABASE_PATH), WorkAPI(workspace / DATABASE_PATH)
+    run = goals.start_run(operator_name="builder")
+
+    def prepare():
+        call = goals.start_tool_call(
+            run["id"], "prepare_attempt", target_work_item_id=item["id"]
+        )
+        return work.prepare_attempt(
+            item["id"], "codex", "gpt-5.4", "medium", "resume-after-wait", call=call
+        )
+
+    with pytest.raises(LaunchPreparationError, match=message):
+        prepare()
+    [attempt] = work.list_attempts(item["id"])
+    assert attempt["grant_id"] is None
+    assert not work.get_goal_work(1)["items"][0]["attempts"][0]["preparation"][
+        "ready_at"
+    ]
+    assert len(state["volume_registrations"]) == 1 and not cluster[2]
+
+    state.pop("on_read", None)
+    state["volume_ready_after_reads"] = 0
+    volume = next(iter(state["volumes"].values()))
+    volume["HostPath"] = attempt["scratch_path"]
+    prepared = prepare()
+    assert prepared["ready_at"] and prepared["attempt_id"] == attempt["id"]
+    assert len(state["volume_registrations"]) == 2 and not cluster[2]
 
 
 def test_prepare_resume_and_launch_from_fresh_processes(handoff, cluster):
@@ -400,15 +612,97 @@ def test_preparation_validates_before_provisioning_and_rolls_back_readiness(
 
 
 @pytest.mark.live
-def test_named_ask_prepares_and_launches_existing_brief(handoff, cluster, tmp_path):
-    workspace, cli, _, item, _, builder, _, _ = handoff
+def test_goal_start_approval_delegates_prepares_and_launches(
+    handoff, cluster, tmp_path
+):
+    workspace, cli, _, _, _, _, _, _ = handoff
+    plan_trace = tmp_path / "offer-start.jsonl"
+    offer = cli(
+        "ask",
+        "--operator",
+        "builder",
+        "--trace-file",
+        plan_trace,
+        "Save a goal to create an executable hello.sh Bash script that prints "
+        "Hello, World! and exits 0. Tell me its ID.",
+    )
+    [(_, goal)] = tool_results(plan_trace, "create_goal")
+    work = WorkAPI(workspace / DATABASE_PATH)
+    assert work.get_goal_work(goal["goal_id"])["items"] == []
+    assert re.search(r"\b(?:start|begin|launch)\b.*\?", offer, re.IGNORECASE), offer
+    assert any(
+        skill["id"] == "goal-planning" and skill["revision"] == 3
+        for _, skill in tool_results(plan_trace, "read_skill")
+    )
+
+    start_trace = tmp_path / "approved-start.jsonl"
+    reply = cli(
+        "ask",
+        "--operator",
+        "builder",
+        "--trace-file",
+        start_trace,
+        f"For goal {goal['goal_id']}, your previous reply was:\n{offer}\n"
+        "My answer: yes, start now.",
+    )
+    [(_, item)] = tool_results(start_trace, "delegate_work")
+    [(prepare_arguments, prepared)] = tool_results(start_trace, "prepare_attempt")
+    [(launch_arguments, launched)] = tool_results(start_trace, "launch_attempt")
+    assert item["goal_id"] == goal["goal_id"]
+    assert prepare_arguments["work_item_id"] == item["id"]
+    assert prepared["ready_at"]
+    assert launch_arguments == {"attempt_id": prepared["attempt_id"]}
+    assert launched["launch"]["outcome"] == "confirmed"
+    [saved] = work.get_goal_work(goal["goal_id"])["items"]
+    assert [attempt["id"] for attempt in saved["attempts"]] == [prepared["attempt_id"]]
+    assert len(cluster[2]) == 1
+    assert GoalAPI(workspace / DATABASE_PATH).get_goal(goal["goal_id"])["status"] in (
+        "draft",
+        "active",
+    )
+    print(f"Goal saved and offered start:\n{offer}\nApproval launched work:\n{reply}")
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("options_available", [True, False])
+def test_named_ask_prepares_and_launches_existing_brief(
+    handoff, cluster, tmp_path, options_available
+):
+    workspace, cli, _, item, _, builder, _, path = handoff
+    if not options_available:
+        path.with_name("worker-options.json").unlink()
     trace = tmp_path / "prepare-launch.jsonl"
-    reply = cli("ask", "--operator", "builder", "--trace-file", trace, QUESTION)
+    request = "Start work on goal 1."
+    reply = cli("ask", "--operator", "builder", "--trace-file", trace, request)
+    reads = tool_results(trace, "get_worker_options")
+    assert reads
+    options = reads[-1][1]
+    commands = [
+        json.loads(line).get("item", {}) for line in trace.read_text().splitlines()
+    ]
+    assert all(
+        reads_installed_skill(item["command"])
+        for item in commands
+        if item.get("type") == "command_execution"
+    )
+    if not options_available:
+        assert options["status"] == "unavailable"
+        assert "setup" in reply.casefold()
+        assert not cluster[2] and not WorkAPI(workspace / DATABASE_PATH).list_attempts(
+            item["id"]
+        )
+        print(f"Unavailable options: zero attempts or jobs; no shell lookup.\n{reply}")
+        return
+    assert options["status"] == "available"
     [(prepare_arguments, prepared)] = tool_results(trace, "prepare_attempt")
     [(launch_arguments, launched)] = tool_results(trace, "launch_attempt")
     assert prepare_arguments["work_item_id"] == item["id"]
     assert launch_arguments == {"attempt_id": prepared["attempt_id"]}
     assert prepared["ready_at"] and prepared["operator_id"] == builder["id"]
+    assert any(
+        model["id"] == prepared["model"] and prepared["effort"] in model["efforts"]
+        for model in options["options"]["models"]
+    )
     assert launched["launch"]["outcome"] == "confirmed"
     assert launched["launch"] == WorkAPI(workspace / DATABASE_PATH).get_attempt_launch(
         prepared["attempt_id"]
@@ -431,5 +725,5 @@ def test_named_ask_prepares_and_launches_existing_brief(handoff, cluster, tmp_pa
     ), reply
     assert GoalAPI(workspace / DATABASE_PATH).get_goal(1)["status"] == "draft"
     print(
-        f"Signed-in request: {QUESTION}\n{reply.strip()}\nFixture confirmed one scheduler submission."
+        f"Signed-in request: {request}\n{reply.strip()}\nFixture confirmed one scheduler submission; MCP options supplied model and effort."
     )

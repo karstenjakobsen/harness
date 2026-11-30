@@ -44,6 +44,9 @@ class AttemptPreparation(TypedDict):
     attempt_id: str
     work_item_id: int
     operator_id: int
+    worker: Literal["kiro", "codex"]
+    model: str
+    effort: str
     originating_call: CallReference
     ready_at: str | None
     ready_call: CallReference | None

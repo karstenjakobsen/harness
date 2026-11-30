@@ -141,6 +141,8 @@ def test_launch_selection_preserves_worker_environment(worker, binding):
         assert job_task["Env"]["HARNESS_WORKER_EFFORT"] == "low"
         assert job_task["Env"]["HARNESS_WORKER_AUTH"] == "api-key"
         assert ("KIRO_HOME" in job_task["Env"]) == (worker == "kiro")
+        if worker == "kiro":
+            assert job_task["Env"]["HOME"] == job_task["Env"]["KIRO_HOME"]
 
 
 @pytest.mark.parametrize(

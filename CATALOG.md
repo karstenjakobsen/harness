@@ -19,7 +19,7 @@ The CLI always uses the built-in owner `admin` and does not contact the HTTP API
 
 | Command | What it does |
 | --- | --- |
-| `operator setup [--workspace PATH] [--worker kiro\|codex] [--replace]` | Prepares local worker execution. Defaults to Kiro, builds both images, and verifies Nomad and workspace worker MCP. `--replace` permits updating a differing runtime or supplied keys. Displays progress and a readiness summary. |
+| `operator setup [--workspace PATH] [--worker kiro\|codex] [--model MODEL --effort EFFORT] [--replace]` | Prepares local workers and registers `planner` if missing. Builds both images, captures the selected image's model catalog without credentials or networking, and saves validated defaults. Verifies Nomad and worker MCP. `--replace` permits changing saved runtime, defaults or supplied keys. Reruns preserve existing preferences and registration. |
 | `operator register NAME [--workspace PATH] [--mission TEXT]` | Returns the active registration as JSON. An identical repeat returns the same numeric ID. A different mission for an active name conflicts. |
 | `operator ask [--operator NAME] [--workspace PATH] [--trace-file PATH] [--launch-config PATH] [MESSAGE]` | Starts one recorded Codex conversation. A named session may use its operator MCP tools; plain ask remains advisory. Accepts a quoted message, piped input or a prompted message. |
 | `operator call --operator NAME [--workspace PATH] --list` | Discovers tools from the shipped named stdio server and prints JSON with tool names, input schemas and metadata. Starts no AI session. Cannot be combined with a tool or `--json`. |
@@ -78,9 +78,10 @@ attempt and exact grant.
 | Surface | Callable tools and authority |
 | --- | --- |
 | Operator reads | `list_goals`, `get_goal_tree`, `get_goal_progress`, `list_skills`, `read_skill` |
+| Worker options | `get_worker_options()` returns availability, the configured worker/image, observed CLI catalog, model-specific effort levels and workspace defaults. Recorded owner-visible read, including advisory sessions; grants no preparation or launch authority. |
 | Recorded work review | `get_goal_work(goal_id)`, `inspect_attempt_execution(attempt_id)`, `read_work_artifact(artifact_id)`. Owner-visible reads requiring a recorded run, available in advisory sessions without write grants. Audit identifies exact saved artifacts; review makes no domain writes. |
 | Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
-| Named registration | All operator tools above and below. Includes `prepare_attempt(work_item_id, worker, model, effort, retry_key)` for empty workspace input on the configured runtime. Active registration is rechecked on writes. |
+| Named registration | All operator tools above and below. `prepare_attempt(work_item_id, retry_key, worker?, model?, effort?)` uses workspace defaults when selection is omitted; model/effort overrides must be supplied together. Invalid pairs are rejected before reservation. Active registration is rechecked on writes. |
 | Scoped definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target. A planning grant exposes `create_goal` and `create_subgoal` under goals that grant saved. |
 | Scoped delegation grants | `delegate_work(goal_id, expected_revision, brief, workspace_input, retry_key)`; recorded run and exact active delegation grant for that goal and current revision. Saves a brief without preparing an attempt. |
 | Scoped launch grants | `launch_attempt(attempt_id)`; recorded run, exact active attempt grant and current goal revision. |
@@ -88,7 +89,10 @@ attempt and exact grant.
 | Worker | `get_work_brief`, `list_skills`, `read_skill`, `submit_work_result`; credential-bound attempt authority. |
 
 `delegate_work` saves a brief. A named operator can use `prepare_attempt` to
-stage it with the workspace runtime and obtain an attempt ID. `launch_attempt`
+stage it with the workspace runtime and obtain an attempt ID and the resolved
+worker/model/effort. Read `get_worker_options` instead of searching runtime files
+or scripts for selections. A retry retains the saved selection after defaults change.
+`launch_attempt`
 takes only that ID and requires a recorded named run or exact scoped launch
 grant. It uses saved ready inputs or trusted startup inputs supplied via
 `--launch-config`. Launch admission prevents a second dispatch after a lost reply
