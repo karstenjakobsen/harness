@@ -28,8 +28,9 @@ pinned image references. The selected provider key is required. Setup saves the
 other key when its environment variable is present. Worker MCP still requires a
 separate credential for each attempt.
 
-Rerun with the same settings to reuse the service and workspace. If a saved key
-or runtime differs, review the change and run again with `--replace` to accept
+Rerun with the same settings to reuse the service and workspace. Setup verifies
+the service's working directory and full start command before reuse. If a saved
+key or runtime differs, review the change and run again with `--replace` to accept
 it. This also switches the selected worker. Provider keys live in private files
 under `.harness/credentials/`. Prepared attempts retain their saved binding and
 staged key. Setup writes the runtime configuration after verifying dependencies.

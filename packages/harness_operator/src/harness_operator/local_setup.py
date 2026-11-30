@@ -62,6 +62,7 @@ def _preflight(checkout: Path) -> str:
     for tool in (
         "bash",
         "docker",
+        "busctl",
         "systemctl",
         "systemd-run",
         "curl",
@@ -213,7 +214,7 @@ def _worker_service(workspace: Path, unit: str, port: int, worker_host: str) -> 
             "--user",
             "show",
             unit,
-            "--property=LoadState,ActiveState,WorkingDirectory,Description,InvocationID,Transient,ExecStart",
+            "--property=LoadState,ActiveState,WorkingDirectory,Description,InvocationID,Transient",
             error=f"Cannot inspect {unit}.",
             allow_missing_unit=True,
         )
@@ -225,6 +226,16 @@ def _worker_service(workspace: Path, unit: str, port: int, worker_host: str) -> 
         if worker_host != "127.0.0.1"
         else ()
     )
+    command = [
+        sys.executable,
+        "-P",
+        "-m",
+        "harness_mcp.worker",
+        "--managed",
+        "--port",
+        str(port),
+        *host_options,
+    ]
     properties = status()
     if properties.get("LoadState") == "not-found":
         try:
@@ -241,14 +252,7 @@ def _worker_service(workspace: Path, unit: str, port: int, worker_host: str) -> 
             f"--working-directory={workspace}",
             "--property=Type=exec",
             "--property=UnsetEnvironment=KIRO_API_KEY OPENAI_API_KEY CODEX_API_KEY",
-            sys.executable,
-            "-P",
-            "-m",
-            "harness_mcp.worker",
-            "--managed",
-            "--port",
-            str(port),
-            *host_options,
+            *command,
             error=f"Could not start {unit}. Inspect it with journalctl --user -u {unit}.",
         )
         properties = status()
@@ -262,12 +266,40 @@ def _worker_service(workspace: Path, unit: str, port: int, worker_host: str) -> 
         raise SetupError(
             f"Cannot verify the workspace worker service {unit}. Inspect it with systemctl --user status {unit}."
         )
-    if any(
-        option not in properties.get("ExecStart", "").split() for option in host_options
-    ):
+    bus = ("busctl", "--user", "--json=short")
+    manager = "org.freedesktop.systemd1"
+    error = f"Cannot verify the start command of workspace worker service {unit}."
+    try:
+        (path,) = json.loads(
+            _run(
+                *bus,
+                "call",
+                manager,
+                "/org/freedesktop/systemd1",
+                f"{manager}.Manager",
+                "GetUnit",
+                "s",
+                unit,
+                error=error,
+            )
+        )["data"]
+        (execution,) = json.loads(
+            _run(
+                *bus,
+                "get-property",
+                manager,
+                path,
+                f"{manager}.Service",
+                "ExecStart",
+                error=error,
+            )
+        )["data"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise SetupError(error) from exc
+    if not isinstance(execution, list) or execution[:3] != [command[0], command, False]:
         raise SetupError(
-            f"The workspace worker service {unit} uses older network settings. "
-            f"Once its workers finish, run systemctl --user stop {unit} and rerun setup."
+            f"The workspace worker service {unit} has an unexpected start command. "
+            f"Inspect it with systemctl --user status {unit} before rerunning setup."
         )
     return properties["InvocationID"]
 

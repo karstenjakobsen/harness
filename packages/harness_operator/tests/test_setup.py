@@ -64,13 +64,20 @@ def host(monkeypatch, request):
             out = f"tag: digest: sha256:{char * 64} size: 123"
         elif name == "systemctl" and args[3].endswith(".service"):
             if args[3] in units:
-                out = units[args[3]]
+                out = units[args[3]].split("\nExecStart=", 1)[0]
             else:
                 out, code = "LoadState=not-found", 1
+        elif name == "busctl" and "GetUnit" in args:
+            index = list(units).index(args[-1])
+            out = json.dumps({"type": "o", "data": [f"/fixture/unit/{index}"]})
+        elif name == "busctl" and args[-1] == "ExecStart":
+            index = int(args[-3].rsplit("/", 1)[1])
+            out = list(units.values())[index].rsplit("\nExecStart=", 1)[1]
         elif name == "systemd-run":
             flags = dict(
                 arg.split("=", 1) for arg in args if arg.startswith("--") and "=" in arg
             )
+            command = list(args[args.index("-P") - 1 :])
             units[flags["--unit"]] = "\n".join(
                 (
                     "LoadState=loaded",
@@ -79,7 +86,15 @@ def host(monkeypatch, request):
                     f"Description={flags['--description']}",
                     f"InvocationID={INVOCATION}",
                     "Transient=yes",
-                    "ExecStart=" + " ".join(args) + " ;",
+                    "ExecStart="
+                    + json.dumps(
+                        {
+                            "type": "a(sasbttttuii)",
+                            "data": [
+                                [command[0], command, False, 0, 0, 0, 0, 123, 0, 0]
+                            ],
+                        }
+                    ),
                 )
             )
         return subprocess.CompletedProcess(
@@ -153,6 +168,30 @@ def test_setup_advertises_the_docker_desktop_host(host, tmp_path):
     assert all(base == argv[-2] for argv in commands if argv[:2] == ("docker", "run"))
     assert invoke("--workspace", tmp_path).exit_code == 0
     assert len(units) == 1 and sum(args[0] == "systemd-run" for args in commands) == 1
+
+
+@pytest.mark.parametrize("conflict", ["executable", "workspace"])
+def test_setup_rejects_a_conflicting_service_command(host, tmp_path, conflict):
+    commands, units, _ = host
+    assert invoke("--workspace", tmp_path).exit_code == 0
+    unit, properties = next(iter(units.items()))
+    status, exec_start = properties.rsplit("\nExecStart=", 1)
+    executable, argv, *metadata = json.loads(exec_start)["data"][0]
+    if conflict == "executable":
+        executable = argv[0] = "/usr/bin/false"
+    else:
+        argv.extend(["--workspace", str(tmp_path / "other")])
+    units[unit] = (
+        status + "\nExecStart=" + json.dumps({"data": [[executable, argv, *metadata]]})
+    )
+    commands.clear()
+
+    result = invoke("--workspace", tmp_path)
+    assert result.exit_code == 1
+    assert "unexpected start command" in result.output
+    assert all(args[:2] != ("docker", "run") for args in commands)
+    assert all(args[0] != "systemd-run" for args in commands)
+    assert ("systemctl", "--user", "stop", unit) not in commands
 
 
 @pytest.mark.parametrize(
