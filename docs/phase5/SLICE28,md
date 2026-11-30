@@ -1,0 +1,77 @@
+Yes. **Slice 27 introduced the runtime configuration, but it still expects the owner to create it.** Your Kiro session reached that missing setup step. The operator can delegate a brief and request preparation, but Harness doesn’t yet have the Nomad address, worker image, credential source and filesystem locations needed to prepare it.
+
+I’d make **Slice 28 about the first real user handoff**, including a simple way to configure the runtime once and then test it with your existing cluster. The outcome would be that you can tell Kiro “launch this work” and later ask what the worker delivered.
+
+The slice should cover:
+
+1. **One-time runtime setup.** Configure the existing `.harness/worker-runtime.json` with your Nomad client, pinned worker image, worker MCP endpoint, scratch locations and credential source. Keep provider credentials out of the config itself.
+2. **A real worker run.** Starting from a saved work item, use Kiro or `operator ask` to prepare and launch one worker on your existing Nomad cluster. The worker reads the brief through MCP and submits a file.
+3. **Review from the goal.** Ask the operator what happened. It follows the attempt to the saved artifact and reports the outcome. The goal remains open until the operator reviews the delivery and makes a completion decision.
+4. **Clear setup errors.** If configuration or a prerequisite is missing, tell the user what is missing and how to configure it.
+
+This would also verify that the Slice 27 code works with real Nomad volumes and a worker, since its acceptance so far used a scheduler fixture.
+
+Your transcript also reveals a small usability issue. When you said **“launch an attempt on nr 1,”** Kiro treated `1` as a work-item ID even though the conversation was about goal 1 and it had just created work item 2. It did inspect the existing work first, which is good. When a goal has multiple briefs and your choice is unclear, it should ask which brief to launch or use the conversational context to explain its choice.
+
+The credential-revocation issue from the Slice 27 review should be fixed before the real launch test.
+
+> Maybe a command "make setup" should create and setup as much as possible with user intervention. Then what are we missing ?
+
+`make setup` can prepare most of Harness on this VPS. It can install dependencies, initialize the workspace, build the worker image, start or verify the local Nomad setup, and create the runtime configuration using values it discovers.
+
+The remaining inputs are the ones Harness cannot reliably choose or create on your behalf:
+
+- **Provider authentication.** You sign in to Codex or supply an API key. Setup can detect an existing supported credential and use its path without printing its contents.
+- **Worker choice.** Setup needs to know whether the configured image runs Codex or Kiro. We can start with Codex as the documented default and let you override it.
+- **Host prerequisites.** Docker access, a compatible Nomad client binary, and any required host permissions must exist. Setup can check these and explain an actionable failure.
+- **The workspace.** Setup should create the runtime config for the workspace you intend Kiro to use. Its MCP `--workspace` must point there too.
+
+I’d make `make setup` **safe to run repeatedly**. It should preserve an existing configuration, report what it found, and create missing local resources. The resulting config should contain the selected Nomad address and client, worker image digest, task user, MCP endpoint and local directories.
+
+There is one service lifecycle question to settle in implementation. The worker MCP endpoint has to be **running and reachable from the Nomad allocation** when the worker starts. Setup can install/configure it and start it for the local development setup, with a readiness check. Harness then uses that configured endpoint for attempts.
+
+For Slice 28, I’d test the complete flow on your existing VPS:
+
+```sh
+make setup
+operator register planner
+```
+
+Then connect Kiro using that workspace and ask it to save a goal, delegate it, and launch the work. The test should follow the result back to the goal after the worker exits. If provider sign-in or a host prerequisite is missing, `make setup` should say exactly what to do and succeed on a repeat after it’s supplied.
+
+**Decision to make for the engineer:** `make setup` would now start or reuse local services, including Nomad and worker MCP. That matches your goal of minimal intervention, but it is a broader responsibility than dependency installation today.
+
+> We are working in dev local mode at the moment. make setup could also setup the nomad cluster and start the server + agent. there is no auth at the moment. use codex or kiro api key from env. and if they dont exist then "make setup" should fail. workspace is by default pwd. Are we missing anything else ?
+
+Yes. For local development, `make setup` can own the whole startup. With the working directory as the default workspace, it can install dependencies, start or reuse the Nomad server and client, build the worker image, start worker MCP, and write `.harness/worker-runtime.json`.
+
+A few choices still need to be reflected in the contract:
+
+- **Provider selection.** If both API keys exist, use a documented default, such as Codex, with an override for Kiro. If neither exists, fail with a message naming the supported environment variables.
+- **Credential delivery.** The key must reach the selected worker at launch. The runtime config can record the provider and credential source while keeping the key out of JSON, Nomad job metadata, command output and audit. Setup should check that the selected key is available whenever it prepares a worker.
+- **Worker MCP reachability.** Start it for this workspace and verify that a Nomad allocation can reach it. A healthy endpoint on the host alone doesn’t prove container reachability.
+- **Image and host setup.** Build the selected worker image and record a digest the Nomad Docker driver can actually pull. Check Docker access, the Nomad client’s Docker driver, and directory permissions for the worker’s configured user.
+- **Repeatability.** A second `make setup` should reuse healthy services and leave existing goals, credentials and user configuration intact. It should report what it reused and what it changed.
+- **Configuration changes.** Detect a conflicting existing Nomad or MCP service and report the conflict. Don’t silently take it over or stop unrelated workloads.
+
+One correction to my previous suggestion: because you already have a running local cluster, the live acceptance should **reuse that cluster and clean up only its own test job and volumes**. A separate cold-start test can exercise server and agent startup when the cluster is available for that.
+
+That gives Slice 28 a clear outcome: with an API key in the environment, `make setup` prepares the workspace, and a named operator can take a saved work item through a real worker run and inspect its delivery.
+
+Yes. For local development, `make setup` can own the whole startup. With the working directory as the default workspace, it can install dependencies, start or reuse the Nomad server and client, build the worker image, start worker MCP, and write `.harness/worker-runtime.json`.
+
+A few choices still need to be reflected in the contract:
+
+- **Provider selection.** If both API keys exist, use a documented default, such as Codex, with an override for Kiro. If neither exists, fail with a message naming the supported environment variables.
+- **Credential delivery.** The key must reach the selected worker at launch. The runtime config can record the provider and credential source while keeping the key out of JSON, Nomad job metadata, command output and audit. Setup should check that the selected key is available whenever it prepares a worker.
+- **Worker MCP reachability.** Start it for this workspace and verify that a Nomad allocation can reach it. A healthy endpoint on the host alone doesn’t prove container reachability.
+- **Image and host setup.** Build the selected worker image and record a digest the Nomad Docker driver can actually pull. Check Docker access, the Nomad client’s Docker driver, and directory permissions for the worker’s configured user.
+- **Repeatability.** A second `make setup` should reuse healthy services and leave existing goals, credentials and user configuration intact. It should report what it reused and what it changed.
+- **Configuration changes.** Detect a conflicting existing Nomad or MCP service and report the conflict. Don’t silently take it over or stop unrelated workloads.
+
+One correction to my previous suggestion: because you already have a running local cluster, the live acceptance should **reuse that cluster and clean up only its own test job and volumes**. A separate cold-start test can exercise server and agent startup when the cluster is available for that.
+
+That gives Slice 28 a clear outcome: with an API key in the environment, `make setup` prepares the workspace, and a named operator can take a saved work item through a real worker run and inspect its delivery.
+
+> kiro default. make setup also builds worker images. anything else ?
+
