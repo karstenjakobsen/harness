@@ -10,7 +10,8 @@ an artifact or container exit does not complete a goal.
 Install `uv`, GNU Make and Git, then run from the repository root:
 
 ```sh
-make setup
+make install
+source .venv/bin/activate
 ```
 
 This installs the locked workspace and development dependencies into `.venv`
@@ -18,6 +19,12 @@ using Python 3.14. The `operator` and `harness-operator` executables are equival
 Registration and direct MCP calls need no Codex sign-in. Assistant conversations
 require a compatible installed Codex CLI and existing sign-in. Use
 `codex login --device-auth` to sign in.
+
+On a supported Linux host, export `KIRO_API_KEY` and run `operator setup` to
+prepare local worker execution. To configure Codex, export `OPENAI_API_KEY` and
+run `operator setup --worker codex`. Both commands accept `--workspace PATH`.
+See [worker runtime setup](docs/worker-handoff.md#set-up-a-local-worker-runtime)
+for host prerequisites, reruns, and credential rotation.
 
 ## Create and inspect a goal
 
@@ -46,7 +53,7 @@ To let a signed-in assistant choose the same MCP tools conversationally:
   "Review my goal and break it down if useful."
 ```
 
-`operator --help` lists exactly `register`, `ask` and `call`. Registration
+`operator --help` lists `register`, `ask`, `call` and `setup`. Registration
 approves existing operator MCP tools for named local sessions; plain `ask`
 remains advisory. [Session and Kiro setup](docs/operator.md#register-once-and-save-goals)
 explains authority, revocation and recorded calls. Use a fresh workspace after an

@@ -23,11 +23,12 @@ from .codex import ask_codex as ask_codex
 from .commands.ask import ask
 from .commands.call import call
 from .commands.register import register
+from .commands.setup import setup
 
 
-@click.group(commands=[register, ask, call])
+@click.group(commands=[register, ask, call, setup])
 def cli() -> None:
-    """Register an operator, ask it, or call its MCP tools."""
+    """Manage local Harness workspaces and operator sessions."""
 
 
 def main() -> int:

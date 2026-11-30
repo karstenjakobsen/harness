@@ -2,14 +2,15 @@
 
 ## First use
 
-Run `make setup` and activate `.venv`. The CLI contains `register`, `ask` and
-`call`; see the [catalog](../CATALOG.md#operator-cli) for options.
+Run `make install` and activate `.venv`. The CLI contains `register`, `ask`,
+`call` and `setup`. See the [catalog](../CATALOG.md#operator-cli) for options.
 `register NAME` saves a workspace operator; it does not start Codex sign-in.
 Conversations use the installed Codex CLI's existing sign-in. Sign in separately
 with `codex login --device-auth` and check it with `codex login status`.
 
-All three commands accept `--workspace PATH`, defaulting to the caller's working
-directory, and use the built-in owner `admin`. Harness initializes an empty
+All commands accept `--workspace PATH`, defaulting to the caller's working
+directory. Operator sessions use the built-in owner `admin`. The local owner
+can run `operator setup` to [prepare worker execution](worker-handoff.md#set-up-a-local-worker-runtime). Harness initializes an empty
 `.harness/goals.sqlite3` from [schema.sql](../packages/harness_api/src/harness_api/schema.sql)
 and reopens populated databases as they are. After an incompatible schema change,
 start in a fresh directory; previous databases remain in their original directory.
@@ -106,7 +107,7 @@ without proving membership. See [terminology](../TERMINOLOGY.md#identity-and-att
 ### Plan with versioned skills
 
 Before each `operator ask` session and standalone named stdio connection, Harness imports the committed `skills/` tree
-from the Harness checkout used by `make setup`. The caller can start in an empty
+from the Harness checkout used by `make install`. The caller can start in an empty
 workspace. Each skill directory contains a UTF-8 `operator.yaml` and `SKILL.md`.
 The manifest declares `kind: skill`, a stable `id` matching
 `[A-Za-z0-9][A-Za-z0-9_.-]*`, a positive 64-bit integer `revision`, and a
@@ -133,7 +134,7 @@ key absent from the owner’s catalog history (HTTP 404). [Seed catalog](../skil
 
 ### Connect Kiro over local stdio
 
-After `make setup`, add this entry to `.kiro/settings/mcp.json` in your Kiro
+After `make install`, add this entry to `.kiro/settings/mcp.json` in your Kiro
 workspace, replacing both absolute paths. [Kiro configuration reference](https://kiro.dev/docs/mcp/configuration/)
 
 ```json

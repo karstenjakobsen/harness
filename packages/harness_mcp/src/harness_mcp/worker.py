@@ -12,6 +12,7 @@ from pydantic import Field, ValidationError
 from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
+from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from harness_api import (
@@ -202,18 +203,30 @@ def serve_worker_mcp(
     host: str = "127.0.0.1",
     port: int = 8001,
     allowed_hosts: list[str] | None = None,
+    invocation_id: str | None = None,
 ) -> None:
     """Serve the configured workspace's worker MCP endpoint at ``/mcp``."""
     import uvicorn
 
-    uvicorn.run(
-        create_worker_app(api, allowed_hosts=allowed_hosts), host=host, port=port
-    )
+    app = create_worker_app(api, allowed_hosts=allowed_hosts)
+    if invocation_id:
+
+        async def ready(_request):
+            return JSONResponse({"invocation": invocation_id})
+
+        worker_app = app
+        app = Starlette(
+            routes=[Route("/health", ready)],
+            lifespan=worker_app.router.lifespan_context,
+        )
+        app.mount("/", worker_app)
+    uvicorn.run(app, host=host, port=port)
 
 
 def main() -> None:
     """Run the separate credential-bound worker endpoint."""
     from argparse import ArgumentParser
+    from os import environ
     from pathlib import Path
 
     from harness_api import DATABASE_PATH
@@ -223,12 +236,21 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8001)
     parser.add_argument("--allowed-host", action="append", dest="allowed_hosts")
+    parser.add_argument(
+        "--managed",
+        action="store_true",
+        help="Enable the loopback systemd readiness probe.",
+    )
     args = parser.parse_args()
+    invocation_id = environ.get("INVOCATION_ID") if args.managed else None
+    if args.managed and (args.host != "127.0.0.1" or not invocation_id):
+        parser.error("Managed worker MCP requires a loopback systemd service.")
     serve_worker_mcp(
         WorkAPI(args.workspace / DATABASE_PATH),
         host=args.host,
         port=args.port,
         allowed_hosts=args.allowed_hosts,
+        invocation_id=invocation_id,
     )
 
 

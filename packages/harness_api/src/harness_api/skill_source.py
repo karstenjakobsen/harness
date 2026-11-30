@@ -9,7 +9,7 @@ from .models.skills import SkillCatalog, SkillCatalogError, SkillSource
 
 def read_skill_catalog(repository: Path | None = None) -> SkillCatalog:
     if repository is None:
-        # make setup installs this package from packages/harness_api/src/harness_api.
+        # make install installs this package from packages/harness_api/src/harness_api.
         repository = (Path(__file__).resolve().parent / "../../../..").resolve()
 
     # A caller can launch Harness from another worktree or a Git hook.

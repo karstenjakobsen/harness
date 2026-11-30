@@ -5,10 +5,10 @@ RUN = $(UV) run --locked
 PYTEST = $(RUN) --all-packages pytest
 DEV_DB = .harness/goals.sqlite3
 
-.PHONY: setup api check format reset-db test test-live test-live-extended test-nomad \
+.PHONY: install api check format reset-db test test-live test-live-extended test-nomad \
 	worker-image nomad-server nomad-agent nomad-up nomad-down
 
-setup:
+install:
 	$(UV) sync --locked --all-packages
 
 api:

@@ -6,19 +6,20 @@ Entry points: the [operator CLI](#operator-cli), the [MCP servers](#mcp-tools), 
 
 ## Quick start
 
-Run `make setup`, then activate `.venv` with `source .venv/bin/activate`.
+Run `make install`, then activate `.venv` with `source .venv/bin/activate`.
 `operator` and `harness-operator` are equivalent executables. From the repository
 root, `uv run --locked --package harness-operator operator` also works.
-`operator --help` is the public command inventory: `register`, `ask`, `call`.
+`operator --help` is the public command inventory for `register`, `ask`, `call` and `setup`.
 
 ## Operator CLI
 
-All three commands accept `--workspace PATH`, defaulting to the caller's working
+All commands accept `--workspace PATH`, defaulting to the caller's working
 directory. The database is `.harness/goals.sqlite3` beneath that destination.
 The CLI always uses the built-in owner `admin` and does not contact the HTTP API.
 
 | Command | What it does |
 | --- | --- |
+| `operator setup [--workspace PATH] [--worker kiro\|codex] [--replace]` | Prepares local worker execution. Defaults to Kiro, builds both images, and verifies Nomad and workspace worker MCP. `--replace` permits updating a differing runtime or supplied keys. Displays progress and a readiness summary. |
 | `operator register NAME [--workspace PATH] [--mission TEXT]` | Returns the active registration as JSON. An identical repeat returns the same numeric ID. A different mission for an active name conflicts. |
 | `operator ask [--operator NAME] [--workspace PATH] [--trace-file PATH] [--launch-config PATH] [MESSAGE]` | Starts one recorded Codex conversation. A named session may use its operator MCP tools; plain ask remains advisory. Accepts a quoted message, piped input or a prompted message. |
 | `operator call --operator NAME [--workspace PATH] --list` | Discovers tools from the shipped named stdio server and prints JSON with tool names, input schemas and metadata. Starts no AI session. Cannot be combined with a tool or `--json`. |
@@ -34,8 +35,9 @@ operator call --operator planner get_goal_work --json '{"goal_id":1}'
 operator ask --operator planner "Review my saved goal and suggest the next step."
 ```
 
-Use IDs returned by tools in subsequent calls. Successful stdout is
-machine-readable JSON. Invalid JSON, startup failures and tool errors return
+Use IDs returned by tools in subsequent calls. Successful `register` and `call` stdout is
+machine-readable JSON. `setup` prints progress on stderr and a human-readable
+summary on stdout. `ask` prints the assistant reply. Invalid JSON, startup failures and tool errors return
 nonzero with diagnostics on stderr.
 
 ### Behavior
@@ -129,7 +131,7 @@ Variables: `UV` (default `uv`), `WORKER_IMAGE` (default `harness-worker:slice10`
 
 | Target | Purpose |
 | --- | --- |
-| `make setup` | Install locked workspace/development dependencies, including wheel-test preparation. |
+| `make install` | Install locked workspace/development dependencies into `.venv`. |
 | `make api` | Run FastAPI on `127.0.0.1:8000`. |
 | `make check`, `make format` | Check lint/formatting, or apply formatting. |
 | `make reset-db` | Delete the dev database `.harness/goals.sqlite3`; the next start recreates it from `schema.sql`. Stop the API first. |

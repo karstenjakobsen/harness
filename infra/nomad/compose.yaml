@@ -14,5 +14,20 @@ services:
       timeout: 2s
       retries: 25
 
+  registry:
+    profiles: [workers]
+    image: registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:14652:5000"
+    volumes:
+      - worker-images:/var/lib/registry
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5000/v2/"]
+      interval: 1s
+      timeout: 2s
+      retries: 15
+
 volumes:
   server-data:
+  worker-images:

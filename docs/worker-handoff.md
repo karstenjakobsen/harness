@@ -3,9 +3,45 @@
 A named operator can prepare and launch a saved work item using an owner-configured
 Nomad runtime. Trusted Python callers can still prepare an attempt directly. The worker reads its assignment
 and submits a file; reviewing that file and completing the goal remain separate
-owner/operator decisions. Run `make setup` before using the public Python API.
+owner/operator decisions. Run `make install` before using the public Python API.
 
-## Build worker images
+## Set up a local worker runtime
+
+Run `make install` from the Harness checkout and activate `.venv`. From a
+systemd user session on Linux, export the selected provider's key, then run:
+
+```sh
+operator setup                            # KIRO_API_KEY, current directory
+operator setup --worker codex             # OPENAI_API_KEY, current directory
+operator setup --workspace /path/to/workspace
+```
+
+Setup uses the local Docker Engine at `/var/run/docker.sock`, Docker Compose,
+and the [local Nomad prerequisites](local-nomad.md#local-nomad-workloads).
+It starts or reuses the checkout's Nomad cluster and local image registry,
+builds and verifies both worker images, and checks that both containers can
+reach the workspace's managed worker MCP service with host networking.
+The service listens on loopback. Setup advertises `host.docker.internal` on
+Docker Desktop so containers can reach that listener.
+The readiness summary gives the selected worker, runtime file, node, service and
+pinned image references. The selected provider key is required. Setup saves the
+other key when its environment variable is present. Worker MCP still requires a
+separate credential for each attempt.
+
+Rerun with the same settings to reuse the service and workspace. If a saved key
+or runtime differs, review the change and run again with `--replace` to accept
+it. This also switches the selected worker. Provider keys live in private files
+under `.harness/credentials/`. Prepared attempts retain their saved binding and
+staged key. Setup writes the runtime configuration after verifying dependencies.
+After an interrupted run, rerun the same command to finish any missing steps.
+
+The user service stays running after setup exits. Use the unit name printed by
+setup with `systemctl --user status UNIT` or `journalctl --user -u UNIT`.
+Stop just that workspace's service with `systemctl --user stop UNIT` once its
+workers are finished. Rerun setup if the service is no longer running. A port
+conflict is reported with the reserved workspace port.
+
+## Build worker images manually
 
 Build either image from the repository root:
 
@@ -22,7 +58,7 @@ prerequisites and the destructive effect of cluster teardown.
 
 ## Current CLI boundary
 
-The operator CLI exposes `register`, `ask` and `call`. A named operator can save
+The operator CLI exposes `register`, `ask`, `call` and the local owner command `setup`. A named operator can save
 a work brief with `delegate_work`, stage it with `prepare_attempt`, and launch
 it with `launch_attempt` through MCP, including `call`. The owner sets up the
 runtime once. Owner grants and artifact export use `WorkAPI`. Worker MCP keeps a separate HTTP endpoint and
@@ -70,9 +106,9 @@ call. Recorded reads append audit history and contact no scheduler.
 
 ## Prepare and launch through a named operator
 
-Use a fresh Harness workspace for this schema. On the Linux host that shares
-paths with the selected Nomad client, configure `.harness/worker-runtime.json`
-in that workspace:
+Use a workspace with the current schema. Run [operator setup](#set-up-a-local-worker-runtime)
+for local workers, or configure `.harness/worker-runtime.json` manually on the
+Linux host that shares paths with the selected Nomad client:
 
 ```json
 {

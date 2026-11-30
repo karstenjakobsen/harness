@@ -68,7 +68,7 @@ def test_fresh_cli_inventory_registration_and_mcp_round_trip(cold_cli, tmp_path)
         for line in help_result.stdout.split("Commands:")[1].splitlines()
         if line.strip()
     ]
-    assert set(commands) == {"register", "ask", "call"} and len(commands) == 3
+    assert set(commands) == {"register", "ask", "call", "setup"} and len(commands) == 4
     options = ["--workspace", str(workspace)]
     operator = invoke("register", "planner", *options)
     assert invoke("register", "planner", *options) == operator
@@ -128,7 +128,7 @@ def test_fresh_cli_inventory_registration_and_mcp_round_trip(cold_cli, tmp_path)
             assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
     assert not (tmp_path / DATABASE_PATH).exists()
     print(
-        f"Cold installed CLI: exactly register/ask/call; repeat registration ID={operator['id']}; discovery parity; goal={saved['goal_id']} created, read and replayed across processes; committing run={commit['run_id']}; zero AI sessions/jobs."
+        f"Cold installed CLI: exactly register/ask/call/setup; repeat registration ID={operator['id']}; discovery parity; goal={saved['goal_id']} created, read and replayed across processes; committing run={commit['run_id']}; zero AI sessions/jobs."
     )
 
 

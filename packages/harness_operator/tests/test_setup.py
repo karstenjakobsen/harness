@@ -1,0 +1,293 @@
+"""Run setup against controlled host commands and real workspace files."""
+
+import json
+import os
+import subprocess
+import sysconfig
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+from starlette.testclient import TestClient
+
+from harness_api import DATABASE_PATH, GoalAPI, OperatorAPI, WorkAPI, WorkerRuntime
+from harness_mcp.worker import serve_worker_mcp
+from harness_operator import cli, local_setup
+
+NODE = "01234567-89ab-cdef-0123-456789abcdef"
+INVOCATION = "1" * 32
+
+
+@pytest.fixture
+def host(monkeypatch, request):
+    monkeypatch.setenv("KIRO_API_KEY", "kiro-private-fixture")
+    monkeypatch.setenv("OPENAI_API_KEY", "codex-private-fixture")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/fixture")
+    monkeypatch.setenv("DOCKER_HOST", local_setup.DOCKER_SOCKET)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setattr(local_setup.shutil, "which", lambda tool: tool)
+    units = {}
+    commands = []
+    fail = set()
+
+    class Loopback:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def bind(self, *_):
+            if "bind" in fail:
+                raise OSError("address already in use")
+
+    monkeypatch.setattr(
+        local_setup, "socket", type("HostSocket", (), {"socket": Loopback})
+    )
+
+    def run(args, *, env, **_):
+        assert not set(local_setup.PROVIDERS.values()) & env.keys()
+        assert all("private-fixture" not in arg for arg in args)
+        commands.append(args)
+        name = Path(args[0]).name
+        out = ""
+        code = 0
+        if set(args) & fail:
+            code = 1
+        elif name == "cluster.sh" and args[1] == "setup":
+            out = json.dumps({"node": NODE})
+        elif args[:2] == ("docker", "info"):
+            out = getattr(request, "param", "Ubuntu")
+        elif args[:2] == ("docker", "push"):
+            char = "a" if "kiro" in args[-1] else "b"
+            out = f"tag: digest: sha256:{char * 64} size: 123"
+        elif name == "systemctl" and args[3].endswith(".service"):
+            if args[3] in units:
+                out = units[args[3]]
+            else:
+                out, code = "LoadState=not-found", 1
+        elif name == "systemd-run":
+            flags = dict(
+                arg.split("=", 1) for arg in args if arg.startswith("--") and "=" in arg
+            )
+            units[flags["--unit"]] = "\n".join(
+                (
+                    "LoadState=loaded",
+                    "ActiveState=active",
+                    f"WorkingDirectory={flags['--working-directory']}",
+                    f"Description={flags['--description']}",
+                    f"InvocationID={INVOCATION}",
+                    "Transient=yes",
+                    "ExecStart=" + " ".join(args) + " ;",
+                )
+            )
+        return subprocess.CompletedProcess(
+            args, code, out, "private-fixture: diagnostic"
+        )
+
+    monkeypatch.setattr(local_setup.subprocess, "run", run)
+    return commands, units, fail
+
+
+def invoke(*args):
+    return CliRunner().invoke(cli, ["setup", *map(str, args)])
+
+
+def test_setup_defaults_reruns_and_explicit_changes(host, monkeypatch, tmp_path):
+    commands, units, _ = host
+    monkeypatch.chdir(tmp_path)
+    result = invoke()
+    assert result.exit_code == 0, result.output
+    assert "Harness worker setup" in result.stderr
+    assert "Ready to prepare and launch workers" in result.stdout
+    assert "private-fixture" not in result.output and "\x1b" not in result.output
+
+    config = tmp_path / ".harness/worker-runtime.json"
+    runtime = WorkerRuntime.read(config)
+    assert (runtime.worker, runtime.node_id) == ("kiro", NODE)
+    assert runtime.provider_file == str(tmp_path / ".harness/credentials/kiro.key")
+    assert Path(runtime.provider_file).read_text() == "kiro-private-fixture"
+    assert Path(runtime.provider_file).stat().st_mode & 0o777 == 0o600
+    assert Path(runtime.runtime_root).stat().st_mode & 0o777 == 0o700
+    assert len([argv for argv in commands if argv[:2] == ("docker", "pull")]) == 2
+    probes = [argv for argv in commands if argv[:2] == ("docker", "run")]
+    assert len(probes) == 2 and all(argv[-1] == INVOCATION for argv in probes)
+    assert (
+        runtime.plan("test-attempt", "kiro", "placeholder", "low").runtime["image"]
+        == runtime.image
+    )
+
+    goals = GoalAPI(tmp_path / DATABASE_PATH)
+    saved = goals.create_goal(title="Keep this goal")
+    previous = config.stat()
+    assert invoke().exit_code == 0
+    assert config.stat().st_ino == previous.st_ino
+    assert len(units) == 1 and sum(argv[0] == "systemd-run" for argv in commands) == 1
+    assert goals.get_goal(saved["id"])["title"] == "Keep this goal"
+
+    conflict = invoke("--worker", "codex")
+    assert "worker" in conflict.output and "--replace" in conflict.output
+    monkeypatch.setenv("OPENAI_API_KEY", "codex-rotated-fixture")
+    result = invoke("--workspace", tmp_path, "--worker", "codex", "--replace")
+    assert result.exit_code == 0, result.output
+    codex = WorkerRuntime.read(config)
+    assert codex.worker == "codex" and codex.image.endswith("b" * 64)
+    assert Path(codex.provider_file).read_text() == "codex-rotated-fixture"
+    assert "codex-rotated-fixture" not in result.output
+    assert Path(runtime.provider_file).read_text() == "kiro-private-fixture"
+
+
+@pytest.mark.parametrize("host", ["Docker Desktop"], indirect=True)
+def test_setup_advertises_the_docker_desktop_host(host, tmp_path):
+    commands, units, _ = host
+    result = invoke("--workspace", tmp_path)
+    assert result.exit_code == 0, result.output
+    runtime = WorkerRuntime.read(tmp_path / ".harness/worker-runtime.json")
+    base = runtime.mcp_url.removesuffix("/mcp")
+    assert base.startswith("http://host.docker.internal:")
+    port = base.rsplit(":", 1)[-1]
+    service = next(args for args in commands if args[0] == "systemd-run")
+    assert f"--allowed-host=host.docker.internal:{port}" in service
+    assert "--allowed-host=127.0.0.1:*" in service
+    assert all(base == argv[-2] for argv in commands if argv[:2] == ("docker", "run"))
+    assert invoke("--workspace", tmp_path).exit_code == 0
+    assert len(units) == 1 and sum(args[0] == "systemd-run" for args in commands) == 1
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("info", "Docker Engine"),
+        ("setup", "Local Nomad"),
+        ("pull", "cannot pull"),
+        ("run", "could not verify"),
+        ("bind", "free loopback port"),
+    ],
+)
+def test_setup_failure_and_retry(host, tmp_path, failure, message):
+    commands, _, fail = host
+    fail.add(failure)
+    result = invoke("--workspace", tmp_path)
+    assert result.exit_code == 1
+    assert message in result.output and "private-fixture" not in result.output
+    assert "Ready to prepare" not in result.output
+    assert not (tmp_path / ".harness/worker-runtime.json").exists()
+    assert not (tmp_path / ".harness/credentials/kiro.key").exists()
+    assert not any("down" in command or "stop" in command for command in commands)
+    fail.clear()
+    assert invoke("--workspace", tmp_path).exit_code == 0
+
+
+def test_setup_conflicts_and_workspace_service_identity(host, tmp_path, monkeypatch):
+    commands, units, _ = host
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    for path in (first, second):
+        path.mkdir()
+    config = first / ".harness/worker-runtime.json"
+    config.parent.mkdir()
+    config.write_text('{"manual": true}')
+    assert "--replace" in invoke("--workspace", first).output
+    assert config.read_text() == '{"manual": true}'
+    assert not any(Path(argv[0]).name == "cluster.sh" for argv in commands)
+    assert invoke("--workspace", first, "--replace").exit_code == 0
+    original = config.read_bytes()
+
+    monkeypatch.setenv("KIRO_API_KEY", "different-key")
+    result = invoke("--workspace", first)
+    assert result.exit_code == 1 and "differs from the saved key" in result.output
+    assert config.read_bytes() == original
+    assert invoke("--workspace", second).exit_code == 0
+    assert len(units) == 2
+    unit = next(
+        name for name, props in units.items() if f"WorkingDirectory={first}" in props
+    )
+    units[unit] = units[unit].replace(
+        f"WorkingDirectory={first}", f"WorkingDirectory={second}"
+    )
+    result = invoke("--workspace", first, "--replace")
+    assert (
+        result.exit_code == 1
+        and f"Cannot verify the workspace worker service {unit}" in result.output
+    )
+    assert len(units) == 2 and config.read_bytes() == original
+
+
+def test_concurrent_setup_converges(host, tmp_path):
+    commands, units, _ = host
+
+    def setup():
+        return local_setup.setup_workspace(
+            tmp_path, "kiro", replace=False, progress=lambda _: None
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.submit(setup), pool.submit(setup)
+        assert first.result() == second.result()
+    assert len(units) == 1 and sum(argv[0] == "systemd-run" for argv in commands) == 1
+
+
+def test_installed_setup_help_and_missing_provider(tmp_path):
+    executable = Path(sysconfig.get_path("scripts")) / "operator"
+    env = dict(os.environ)
+    for key in local_setup.PROVIDERS.values():
+        env.pop(key, None)
+    for args, expected, code in (
+        (["--help"], "--worker [kiro|codex]", 0),
+        ([], "Set KIRO_API_KEY", 1),
+        (["--worker", "codex", "--workspace", str(tmp_path)], "Set OPENAI_API_KEY", 1),
+    ):
+        result = subprocess.run(
+            [executable, "setup", *args],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == code
+        assert expected in result.stdout + result.stderr
+        assert not (tmp_path / ".harness").exists()
+
+
+@pytest.mark.parametrize("hostname", ["127.0.0.1", "host.docker.internal"])
+def test_managed_worker_probe_preserves_authentication(tmp_path, monkeypatch, hostname):
+    database = tmp_path / DATABASE_PATH
+    api = WorkAPI(database)
+    goal = GoalAPI(database).create_goal("Worker health and authenticated MCP")
+    operator = OperatorAPI(database).register_operator("builder")
+    work = api.create_work_item(goal["id"], goal["revision"], operator["id"], "Read me")
+    api.create_attempt("managed-test", work["id"])
+    credential_file = tmp_path / "credential"
+    api.issue_attempt_credential("managed-test", credential_file)
+    credential = credential_file.read_text()
+
+    def serve(app, **_):
+        with TestClient(app, base_url=f"http://{hostname}:8001") as client:
+            assert client.get("/health").json() == {"invocation": INVOCATION}
+            assert client.get("/mcp").status_code == 401
+            response = client.post(
+                "/mcp",
+                headers={
+                    "Authorization": f"Bearer {credential}",
+                    "Accept": "application/json, text/event-stream",
+                },
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "get_work_brief", "arguments": {}},
+                },
+            )
+            assert (
+                response.json()["result"]["structuredContent"]["attempt_id"]
+                == "managed-test"
+            )
+
+    monkeypatch.setattr("uvicorn.run", serve)
+    serve_worker_mcp(
+        api,
+        invocation_id=INVOCATION,
+        allowed_hosts=["127.0.0.1:*", "host.docker.internal:8001"],
+    )
