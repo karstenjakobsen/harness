@@ -57,6 +57,7 @@ jobs:
             --model claude-sonnet-4.6 --effort low
 
       - name: Launch Kiro and verify the saved delivery
+        id: delivery
         run: |
           call() { .venv/bin/operator call --workspace "$WORKSPACE" --operator planner "$@"; }
 
@@ -74,6 +75,7 @@ jobs:
           }')")
           jq -e '.worker == "kiro" and .model == "claude-sonnet-4.6" and .effort == "low" and .ready_at != null' <<< "$prepared"
           attempt=$(jq -er .attempt_id <<< "$prepared")
+          echo "attempt=$attempt" >> "$GITHUB_OUTPUT"
           attempt_args=$(jq -nc --arg id "$attempt" '{attempt_id: $id}')
           call launch_attempt --json "$attempt_args" | jq -e '.launch.outcome == "confirmed"'
 
@@ -103,6 +105,31 @@ jobs:
               jq '.TaskStates.workload.Events | map({Type, ExitCode, OOMKilled})' || true
           fi
           exit 1
+
+      - name: Show Kiro worker logs
+        if: failure() && steps.delivery.outputs.attempt != ''
+        env:
+          ATTEMPT_ID: ${{ steps.delivery.outputs.attempt }}
+        run: |
+          allocations=$(curl -fsS --max-time 5 "http://127.0.0.1:14646/v1/job/$ATTEMPT_ID/allocations" |
+            jq -r '.[].ID') || true
+          if [[ -z $allocations ]]; then
+            echo "No Nomad allocation found for $ATTEMPT_ID."
+            exit 0
+          fi
+
+          marker=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$marker"
+          while IFS= read -r allocation; do
+            for stream in stdout stderr; do
+              echo "Nomad workload $stream ($allocation)"
+              curl -fsS --max-time 10 \
+                "http://127.0.0.1:14646/v1/client/fs/logs/$allocation?task=workload&type=$stream&plain=true&origin=end&offset=16000" ||
+                echo "Could not retrieve $stream."
+              echo
+            done
+          done <<< "$allocations"
+          echo "::$marker::"
 
       - name: Clean up the test cluster
         if: always() && steps.setup.outputs.attempted == 'true'
