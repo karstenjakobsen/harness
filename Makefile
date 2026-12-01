@@ -5,7 +5,7 @@ RUN = $(UV) run --locked
 PYTEST = $(RUN) --all-packages pytest
 DEV_DB = .harness/goals.sqlite3
 
-.PHONY: install api check format reset-db test test-nomad \
+.PHONY: install api check format reset-db kiro-clean test test-nomad \
 	worker-image nomad-server nomad-agent nomad-up nomad-down codebase-memory-setup codebase-memory-run
 
 install:
@@ -30,6 +30,12 @@ format:
 
 reset-db:
 	rm -f $(DEV_DB) $(DEV_DB)-wal $(DEV_DB)-shm $(DEV_DB)-journal
+
+kiro-clean:
+	$(MAKE) install
+	$(MAKE) reset-db
+	.venv/bin/python -c 'from harness_api import DATABASE_PATH, OperatorAPI; OperatorAPI(DATABASE_PATH).register_operator("planner")'
+	kiro-cli
 
 test:
 	$(PYTEST) -m "not nomad"

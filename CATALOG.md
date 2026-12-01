@@ -86,6 +86,7 @@ Variables: `UV` (default `uv`), `WORKER_IMAGE` (default `harness-worker:slice10`
 | `make api` | Run FastAPI on `127.0.0.1:8000`. |
 | `make check`, `make format` | Check lint/formatting, or apply formatting. |
 | `make reset-db` | Delete the dev database `.harness/goals.sqlite3`; the next start recreates it from `schema.sql`. Stop the API first. |
+| `make kiro-clean` | Install dependencies, delete the dev database, register `planner` in a fresh database and launch Kiro with the local MCP config. |
 | `make test` | Run offline package tests, including the installed API wheel and worker entrypoints. |
 | `make test-nomad` | Start/reuse the local cluster and test deterministic workloads through `NomadBackend`. |
 | `make worker-image [WORKER_IMAGE=TAG]` | Build the Codex image from `workers/Dockerfile`. [Both worker builds](docs/worker-handoff.md#build-worker-images) |

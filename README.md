@@ -24,6 +24,9 @@ The agent starts `harness_mcp.server` with the workspace path and operator name.
 Ask it to save a goal, then inspect the goal with `get_goal_tree`. Use the IDs
 returned by MCP in subsequent calls.
 
+With Kiro configured for this checkout and `planner`, run `make kiro-clean`
+to delete the dev database, register `planner` again and launch Kiro.
+
 To launch workers, [set up the local worker runtime](docs/worker-handoff.md#set-up-a-local-worker-runtime).
 After an incompatible schema change, select a fresh workspace directory.
 
