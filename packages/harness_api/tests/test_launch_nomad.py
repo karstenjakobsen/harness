@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import pytest
-from launch_support import capture_ask_startup, invoke_stdio, prepare_owner
+from launch_support import invoke_stdio, prepare_owner, scoped_launch_session
 from test_launch import fresh_launch
 from test_nomad_worker_live import verify_worker
 
@@ -67,7 +67,7 @@ def counted_nomad_endpoint(address):
             thread.join()
 
 
-def test_recorded_stdio_launch_one_real_worker(prepared_worker, tmp_path, monkeypatch):
+def test_recorded_stdio_launch_one_real_worker(prepared_worker, tmp_path):
     address, backend, selection, runtime, scratch, private, before = prepared_worker
     owner = tmp_path / "owner"
     attempt = selection.attempt_id
@@ -80,7 +80,7 @@ def test_recorded_stdio_launch_one_real_worker(prepared_worker, tmp_path, monkey
         )
         config = tmp_path / "launch.json"
         config.write_text(json.dumps({attempt: asdict(preparation)}))
-        goals, run, args = capture_ask_startup(monkeypatch, owner, grant["id"], config)
+        goals, run, args = scoped_launch_session(owner, grant["id"], config)
         result = invoke_stdio(args, attempt, authorized=True)
         assert result["launch"]["outcome"] == "confirmed"
         assert result["launch"]["job_id"] == runtime.job_id

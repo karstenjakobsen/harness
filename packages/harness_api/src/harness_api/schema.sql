@@ -459,10 +459,21 @@ CREATE TABLE worker_calls (
     arguments TEXT NOT NULL CHECK (json_type(arguments) = 'object'),
     artifact_id INTEGER REFERENCES work_artifacts(id),
     error TEXT,
-    CHECK ((outcome = 'returned') = (error IS NULL))
+    -- Fixed, non-payload denial codes; NULL means the cause was not captured.
+    reason TEXT CHECK (reason IN ('skill_not_in_catalog', 'path_already_submitted')),
+    CHECK ((outcome = 'returned') = (error IS NULL)),
+    CHECK (reason IS NULL OR outcome = 'denied')
 ) STRICT;
 
 CREATE INDEX worker_calls_by_attempt ON worker_calls(attempt_id, id);
+
+CREATE TABLE worker_call_skills (
+    call_id INTEGER NOT NULL REFERENCES worker_calls(id),
+    position INTEGER NOT NULL,
+    snapshot_id INTEGER NOT NULL REFERENCES skill_revisions(id),
+    PRIMARY KEY (call_id, position),
+    UNIQUE (call_id, snapshot_id)
+) STRICT, WITHOUT ROWID;
 
 CREATE TRIGGER immutable_work_item BEFORE UPDATE ON work_items
 BEGIN SELECT RAISE(ABORT, 'Work items are immutable.'); END;

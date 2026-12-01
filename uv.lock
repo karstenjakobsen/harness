@@ -6,7 +6,6 @@ requires-python = "==3.14.*"
 members = [
     "harness-api",
     "harness-mcp",
-    "harness-operator",
 ]
 
 [manifest.dependency-groups]
@@ -245,25 +244,6 @@ requires-dist = [
     { name = "harness-api", editable = "packages/harness_api" },
     { name = "mcp", specifier = ">=1.30,<2" },
     { name = "pydantic", specifier = ">=2,<3" },
-]
-
-[[package]]
-name = "harness-operator"
-version = "0.1.0"
-source = { editable = "packages/harness_operator" }
-dependencies = [
-    { name = "click" },
-    { name = "harness-api" },
-    { name = "harness-mcp" },
-    { name = "mcp" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "click", specifier = ">=8.1,<9" },
-    { name = "harness-api", editable = "packages/harness_api" },
-    { name = "harness-mcp", editable = "packages/harness_mcp" },
-    { name = "mcp", specifier = ">=1.30,<2" },
 ]
 
 [[package]]

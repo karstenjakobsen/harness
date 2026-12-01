@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-ENTRYPOINT = Path(__file__).resolve().parents[3] / "workers/codex_worker.py"
+ENTRYPOINT = Path(__file__).resolve().parents[3] / "infra/worker/codex_worker.py"
 
 
 @pytest.fixture

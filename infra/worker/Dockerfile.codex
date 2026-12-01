@@ -4,8 +4,8 @@ USER root
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/*
-COPY workers/worker_runtime.py /usr/local/bin/worker_runtime.py
-COPY --chmod=0755 workers/codex_worker.py /usr/local/bin/harness-worker
+COPY infra/worker/worker_runtime.py /usr/local/bin/worker_runtime.py
+COPY --chmod=0755 infra/worker/codex_worker.py /usr/local/bin/harness-worker
 USER codex
 WORKDIR /workspace
 ENTRYPOINT ["/usr/local/bin/harness-worker"]

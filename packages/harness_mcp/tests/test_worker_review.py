@@ -3,9 +3,9 @@
 import asyncio
 import shutil
 
-from launch_support import owner_command, stdio_session
+from launch_support import stdio_session
 
-from harness_api import DATABASE_PATH, GoalAPI, WorkAPI
+from harness_api import DATABASE_PATH, GoalAPI, OperatorAPI, WorkAPI
 from harness_mcp.startup import operator_mcp_arguments
 
 pytest_plugins = ("test_nomad",)
@@ -15,7 +15,7 @@ BRIEF = "Write cities.txt containing København, Aarhus, Odense, Aalborg, Esbjer
 
 def prepare_review_owner(owner, attempt_id, scratch):
     owner.mkdir(exist_ok=True)
-    operator = owner_command(owner, "register", "Builder")
+    operator = OperatorAPI(owner / DATABASE_PATH).register_operator("Builder")
     goal = GoalAPI(owner / DATABASE_PATH).create_goal("Deliver a city list")
     work = WorkAPI(owner / DATABASE_PATH)
     item = work.create_work_item(goal["id"], 1, operator["id"], BRIEF)

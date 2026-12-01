@@ -12,7 +12,7 @@ The root [catalog](../CATALOG.md) lists supported interfaces, and
 
 ## Historical plans and evidence
 
-`phase1/`, `phase2/` and completed slices in `phase3/` preserve design decisions,
+Completed slices in the phase directories preserve design decisions,
 checklists, evidence scripts and captured results. Historical scripts run against
 their recorded revision, with that revision's prerequisites and paths. Their
 commands and relative links may refer to code subsequently retired. Existing

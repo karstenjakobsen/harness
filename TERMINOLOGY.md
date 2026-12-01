@@ -1,6 +1,6 @@
 # Harness terminology
 
-These terms describe the same concepts across Python, HTTP, CLI and MCP. For
+These terms describe the same concepts across Python, HTTP and MCP. For
 operations and their contracts, see the [catalog](CATALOG.md), [operator guide](docs/operator.md),
 [HTTP guide](docs/http-api.md) and [worker handoff](docs/worker-handoff.md).
 
@@ -14,10 +14,10 @@ operations and their contracts, see the [catalog](CATALOG.md), [operator guide](
 | Standing registration authority | An active registration bound by numeric ID at named local session startup. Local workspace access is the trust boundary: a person who can start Harness there can select an operator by name. Registration authorizes existing operator MCP tools and is rechecked on writes. Unregistration invalidates open sessions; re-registration cannot restore them. |
 | Assignment | A relationship recording an operator's responsibility for a goal. It does not itself grant write authority. Unregistration releases open assignments and invalidates grants. |
 | Delegation | An owner's explicit grant of an action and scope to a registered operator. A scoped session binds the exact grant; withdrawal invalidates it and a replacement requires a fresh session. See [operator authority](docs/operator.md). |
-| Assistant | A Codex session that answers `operator ask` or drafts a goal definition. |
+| Assistant | An agent session that can read workspace records and draft goal definitions. |
 | Workspace | The context for accounts, goals, evidence, decisions, runs and worker handoffs. Local commands use the selected workspace database; HTTP uses the workspace served by the selected server. |
 | Schema snapshot | The table definitions, constraints and initial system user used to initialize an empty database. [Schema](packages/harness_api/src/harness_api/schema.sql) |
-| Harness API | The public Python models `UserAPI`, `OperatorAPI`, `GoalAPI`, `SkillAPI` and `WorkAPI`, called by the HTTP, CLI and MCP adapters. [Catalog](CATALOG.md#public-python-and-http-interfaces) |
+| Harness API | The public Python models `UserAPI`, `OperatorAPI`, `GoalAPI`, `SkillAPI` and `WorkAPI`, called by the HTTP and MCP adapters. [Catalog](CATALOG.md#public-python-and-http-interfaces) |
 | Worker | A separate Codex or Kiro session executing one attempt in an externally launched workload. It reads its assignment and submits a file through worker MCP. |
 | Worker options | A non-secret capability snapshot observed from one pinned worker image: CLI source, observation time, model IDs, per-model effort levels and workspace defaults. CLI compatibility does not establish provider account access, quota or availability. |
 | Workspace worker defaults | The owner's preferred model/effort pair for the configured worker. Omitted selections use this pair when reserving a new attempt; retries retain their original resolved selection. The operator client's model is independent of the worker's model. |
@@ -69,7 +69,7 @@ scoped to the goal and submitting identity, with one scope for unattributed requ
 | Evidence | Information supporting a claim, including its source. Evidence retains its ID, original attribution and submission revision when reused. |
 | Assessment | What evidence establishes against a revision's criteria; an assessment alone does not change lifecycle status. |
 | Audit record | Who performed an action in Harness, and when. |
-| Operator run | A recorded `ask`, `call` or named stdio session. Named runs bind an operator; scoped runs also bind an exact grant. Advisory runs bind neither. |
+| Operator run | A recorded MCP session. Named runs bind an operator; scoped runs also bind an exact grant. Advisory runs bind neither. |
 | Tool call | An MCP operation and its recorded target and outcome. A call can remain unfinished after its run ends. |
 | Returned reference | A record of the revisions, evidence, runs or calls exposed in a tool response; receipt by the assistant may remain unknown. |
 | Committing call | The call saved atomically with a revision, decision or delegated work item. A retry can retrieve the original result under a later call. |

@@ -50,6 +50,9 @@ from .work_delegation import WorkDelegationGrant, active_delegation_grant
 MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
 MAX_INLINE_ARTIFACT_BYTES = 64 * 1024
 
+# Matches worker_calls.reason in schema.sql. Add a code only for a reproduced case.
+type DenialReason = Literal["skill_not_in_catalog", "path_already_submitted"]
+
 # A delegated worker chooses from the owner's current catalog. Explicit owner
 # assignments retain their pinned revisions, including historical revisions.
 WORKER_SKILL_SCOPE = """
@@ -197,6 +200,8 @@ class WorkerCallSummary(TypedDict):
     started_at: str
     finished_at: str
     artifact_id: int | None
+    reason: DenialReason | None
+    returned_skills: list[SkillReference] | None
 
 
 class WorkerCall(WorkerCallSummary):
@@ -228,7 +233,15 @@ class WorkNotFoundError(LookupError):
     """The requested owner-scoped work record is missing."""
 
 
-class WorkConflictError(RuntimeError):
+class _Denial:
+    """Carries a fixed reason code into the worker call audit."""
+
+    def __init__(self, *args: object, reason: DenialReason | None = None) -> None:
+        super().__init__(*args)
+        self.reason = reason
+
+
+class WorkConflictError(_Denial, RuntimeError):
     """An immutable identity or saved outcome conflicts with the request."""
 
 
@@ -236,7 +249,7 @@ class LaunchConflictError(WorkConflictError):
     """An admitted dispatch found a retained job with conflicting ownership or inputs."""
 
 
-class WorkAuthorizationError(RuntimeError):
+class WorkAuthorizationError(_Denial, RuntimeError):
     """The exact grant or credential does not authorize this operation."""
 
 
@@ -402,6 +415,7 @@ class _WorkerOperation:
     artifact_id: int | None = None
     outcome: Literal["returned", "denied", "failed"] = "returned"
     error: str | None = None
+    skill_snapshots: list[int] | None = None
 
 
 class WorkAPI(WorkspaceDatabase):
@@ -772,7 +786,7 @@ class WorkAPI(WorkspaceDatabase):
                 result = WorkerOptionsResult(
                     status="unavailable",
                     options=None,
-                    message="Worker options are unavailable or invalid for this workspace. Run operator setup to refresh them.",
+                    message="Worker options are unavailable or invalid for this workspace. Check .harness/worker-options.json or rerun make setup.",
                 )
             else:
                 result = WorkerOptionsResult(
@@ -1829,6 +1843,8 @@ class WorkAPI(WorkspaceDatabase):
         outcome: str,
         error: str | None,
         artifact_id: int | None = None,
+        reason: DenialReason | None = None,
+        skill_snapshots: list[int] | None = None,
     ) -> None:
         if not isinstance(attempt_id, str):
             return
@@ -1845,10 +1861,10 @@ class WorkAPI(WorkspaceDatabase):
             "SELECT id FROM work_attempt_grants WHERE attempt_id = ? AND credential_hash = ?",
             (known["id"], digest),
         ).fetchone()
-        db.execute(
+        call_id = db.execute(
             """INSERT INTO worker_calls
-               (attempt_id,grant_id,tool,started_at,finished_at,outcome,arguments,artifact_id,error)
-               VALUES (?,?,?,?,?,?,?,?,?)""",
+               (attempt_id,grant_id,tool,started_at,finished_at,outcome,arguments,artifact_id,error,reason)
+               VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id""",
             (
                 known["id"],
                 None if grant is None else grant["id"],
@@ -1867,7 +1883,12 @@ class WorkAPI(WorkspaceDatabase):
                 ),
                 artifact_id,
                 error,
+                reason,
             ),
+        ).fetchone()[0]
+        db.executemany(
+            "INSERT INTO worker_call_skills(call_id,position,snapshot_id) VALUES (?,?,?)",
+            [(call_id, i, s) for i, s in enumerate(skill_snapshots or [], start=1)],
         )
 
     @contextmanager
@@ -1916,6 +1937,7 @@ class WorkAPI(WorkspaceDatabase):
                     started,
                     "denied" if denied else "failed",
                     type(error).__name__,
+                    reason=getattr(error, "reason", None),
                 )
                 caught = (
                     WorkStorageError() if isinstance(error, sqlite3.Error) else error
@@ -1932,6 +1954,7 @@ class WorkAPI(WorkspaceDatabase):
                     operation.outcome,
                     operation.error,
                     operation.artifact_id,
+                    skill_snapshots=operation.skill_snapshots,
                 )
         if caught is not None:
             raise caught
@@ -1994,17 +2017,25 @@ class WorkAPI(WorkspaceDatabase):
 
     def list_skills(self, attempt_id: str, credential: str) -> list[SkillSummary]:
         with self._worker_call(attempt_id, credential, "list_skills") as call:
+            rows = call.db.execute(
+                "SELECT snapshot.id AS snapshot_id,snapshot.skill_key AS id,snapshot.revision,"
+                "snapshot.name,snapshot.description "
+                + WORKER_SKILL_SCOPE
+                + " ORDER BY assigned.position,snapshot.skill_key,snapshot.revision",
+                {
+                    "work_item_id": call.attempt["work_item_id"],
+                    "owner": ADMIN_USER_ID,
+                },
+            ).fetchall()
+            call.skill_snapshots = [row["snapshot_id"] for row in rows]
             return [
-                SkillSummary(**row)
-                for row in call.db.execute(
-                    "SELECT snapshot.skill_key AS id,snapshot.revision,snapshot.name,snapshot.description "
-                    + WORKER_SKILL_SCOPE
-                    + " ORDER BY assigned.position,snapshot.skill_key,snapshot.revision",
-                    {
-                        "work_item_id": call.attempt["work_item_id"],
-                        "owner": ADMIN_USER_ID,
-                    },
+                SkillSummary(
+                    id=row["id"],
+                    revision=row["revision"],
+                    name=row["name"],
+                    description=row["description"],
                 )
+                for row in rows
             ]
 
     def read_skill(
@@ -2016,7 +2047,7 @@ class WorkAPI(WorkspaceDatabase):
                 raise WorkValidationError("A valid skill ID is required.")
             _positive(revision, "Skill revision")
             row = call.db.execute(
-                """SELECT snapshot.skill_key AS id,snapshot.revision,snapshot.name,snapshot.description,
+                """SELECT snapshot.id AS snapshot_id,snapshot.skill_key AS id,snapshot.revision,snapshot.name,snapshot.description,
                           snapshot.manifest,snapshot.instructions,snapshot.source_path,snapshot.commit_sha,snapshot.content_hash """
                 + WORKER_SKILL_SCOPE
                 + " AND snapshot.skill_key = :skill_id AND snapshot.revision = :revision",
@@ -2029,9 +2060,12 @@ class WorkAPI(WorkspaceDatabase):
             ).fetchone()
             if row is None:
                 raise WorkAuthorizationError(
-                    "Only assigned or permitted catalog skill revisions may be read."
+                    "Only assigned or permitted catalog skill revisions may be read.",
+                    reason="skill_not_in_catalog",
                 )
-            return cast(SkillRevision, dict(row))
+            skill = dict(row)
+            call.skill_snapshots = [skill.pop("snapshot_id")]
+            return cast(SkillRevision, skill)
 
     def submit_work_result(
         self, attempt_id: str, credential: str, relative_path: str
@@ -2047,7 +2081,8 @@ class WorkAPI(WorkspaceDatabase):
                 saved = self._artifact(call.db, call.attempt["artifact_id"])
                 if saved["relative_path"] != relative_path:
                     raise WorkConflictError(
-                        "The attempt already submitted a different path."
+                        "The attempt already submitted a different path.",
+                        reason="path_already_submitted",
                     )
                 call.artifact_id = saved["id"]
                 return saved
@@ -2171,6 +2206,8 @@ class WorkAPI(WorkspaceDatabase):
                 started_at=record["started_at"],
                 finished_at=record["finished_at"],
                 artifact_id=record["artifact_id"],
+                reason=record["reason"],
+                returned_skills=record["returned_skills"],
             )
             for record in self._worker_calls(db, attempt_id)
         ]
@@ -2178,14 +2215,32 @@ class WorkAPI(WorkspaceDatabase):
     def _worker_calls(
         self, db: sqlite3.Connection, attempt_id: str
     ) -> list[WorkerCall]:
+        row_id = self._attempt_row_id(db, attempt_id)
+        skills: dict[int, list[SkillReference]] = {}
+        for row in db.execute(
+            """SELECT ref.call_id, skill.skill_key, skill.revision FROM worker_call_skills AS ref
+               JOIN worker_calls AS call ON call.id = ref.call_id
+               JOIN skill_revisions AS skill ON skill.id = ref.snapshot_id
+               WHERE call.attempt_id = ? ORDER BY ref.call_id, ref.position""",
+            (row_id,),
+        ):
+            skills.setdefault(row["call_id"], []).append(
+                SkillReference(id=row["skill_key"], revision=row["revision"])
+            )
         calls = []
         for row in db.execute(
-            "SELECT * FROM worker_calls WHERE attempt_id = ? ORDER BY id",
-            (self._attempt_row_id(db, attempt_id),),
+            "SELECT * FROM worker_calls WHERE attempt_id = ? ORDER BY id", (row_id,)
         ):
             call = dict(row)
             call["attempt_id"] = attempt_id
             call["arguments"] = json.loads(call["arguments"])
+            # Same rule as operator calls: only returned skill reads name skills.
+            call["returned_skills"] = (
+                skills.get(call["id"], [])
+                if call["outcome"] == "returned"
+                and call["tool"] in ("list_skills", "read_skill")
+                else None
+            )
             calls.append(cast(WorkerCall, call))
         return calls
 

@@ -297,6 +297,7 @@ def _add_work_records(
                     graph.edge(
                         call_node, f"artifact:{call['artifact_id']}", "submitted"
                     )
+                _link_skills(graph, call_node, call["returned_skills"])
                 previous = call_node
 
 
@@ -391,7 +392,13 @@ def _add_call_links(graph: _Builder, call: Mapping[str, Any]) -> None:
             f"launch:{launch['attempt_id']}",
             "committed" if originated else "read",
         )
-    for skill in call["returned_skills"] or []:
+    _link_skills(graph, node, call["returned_skills"])
+
+
+def _link_skills(
+    graph: _Builder, node: str, skills: Sequence[Mapping[str, Any]] | None
+) -> None:
+    for skill in skills or []:
         skill_node = f"skill:{skill['id']}:{skill['revision']}"
         graph.node(
             skill_node, "skill", f"{skill['id']} r{skill['revision']}", None, skill

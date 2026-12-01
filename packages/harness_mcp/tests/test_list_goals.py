@@ -1222,7 +1222,7 @@ async def test_planning_session_saves_root_and_child_and_fresh_run_reads_tree(
     import_shipped_skill(api, shipped, tmp_path / "checkout")
     manifest = (shipped / "operator.yaml").read_bytes()
     markdown = (shipped / "SKILL.md").read_bytes()
-    skill = {"id": "goal-planning", "revision": 3}
+    skill = {"id": "goal-planning", "revision": 4}
 
     grant = api.grant_definition("plan_goals", operator["id"])
     run = api.start_run(definition_grant_id=grant["id"])["id"]
@@ -1231,7 +1231,7 @@ async def test_planning_session_saves_root_and_child_and_fresh_run_reads_tree(
     ) as session:
         listed = (await session.call_tool("list_skills", {})).structuredContent
         assert [(s["id"], s["revision"]) for s in listed["skills"]] == [
-            ("goal-planning", 3)
+            ("goal-planning", 4)
         ]
         read_skill = (await session.call_tool("read_skill", skill)).structuredContent
         assert read_skill["instructions"].encode() == markdown
@@ -1281,10 +1281,10 @@ async def test_planning_session_saves_root_and_child_and_fresh_run_reads_tree(
     assert skill_read["returned_skills"] == [skill]
     assert (skill_read["target_skill_id"], skill_read["target_revision"]) == (
         "goal-planning",
-        3,
+        4,
     )
     with TestClient(create_app(path)) as http:
-        reads = http.get("/skills/goal-planning/revisions/3/reads").raise_for_status()
+        reads = http.get("/skills/goal-planning/revisions/4/reads").raise_for_status()
         assert reads.json() == [{"run_id": run, "sequence": skill_read["sequence"]}]
     for denial in (revise_denial, foreign_denial):
         assert denial["outcome"] == "denied"

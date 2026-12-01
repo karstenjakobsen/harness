@@ -24,7 +24,7 @@ def test_missing_worker_options_are_an_audited_read_not_a_launch(tmp_path):
     result = work.get_worker_options(call=call)
     assert result["status"] == "unavailable"
     assert result["options"] is None
-    assert "operator setup" in result["message"]
+    assert "worker-options.json" in result["message"]
     goals.finish_tool_call(call, "returned", returned_work_read=result)
     assert goals.get_run(run["id"])["calls"][0]["work_read"] == result
     assert not (tmp_path / ".harness/worker-runtime.json").exists()
@@ -57,7 +57,7 @@ def test_worker_options_validate_pairs_and_image_identity(tmp_path):
     path = tmp_path / "options.json"
     path.write_text(json.dumps(asdict(options)))
     assert WorkerOptions.read(path, "kiro", options.image) == options
-    with pytest.raises(LaunchPreparationError, match="operator setup"):
+    with pytest.raises(LaunchPreparationError, match=r"worker-options\.json"):
         WorkerOptions.read(path, "kiro", "worker@sha256:" + "b" * 64)
 
 

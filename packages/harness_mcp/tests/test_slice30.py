@@ -1,24 +1,19 @@
-"""Goal-only delivery review through the installed operator and durable MCP audit."""
+"""Goal-only delivery review through the shipped stdio server and durable MCP audit."""
 
 import asyncio
 import copy
 import json
-import os
-import re
 import shutil
 import sqlite3
-import subprocess
-import sysconfig
 from contextlib import closing
-from pathlib import Path
 
 import pytest
-from launch_support import owner_command, stdio_session
+from launch_support import call_named, stdio_session
 from test_nomad_live import wait_for
 from test_nomad_worker_live import api
 from test_worker_review import BRIEF, CITIES
 
-from harness_api import DATABASE_PATH, GoalAPI, WorkAPI, WorkStorageError
+from harness_api import DATABASE_PATH, GoalAPI, OperatorAPI, WorkAPI, WorkStorageError
 from harness_mcp.startup import operator_mcp_arguments
 
 pytest_plugins = ("test_nomad", "test_nomad_worker_live")
@@ -29,7 +24,7 @@ INCOMPLETE = CITIES.removesuffix("Esbjerg\n")
 def workspace(tmp_path):
     owner = tmp_path / "owner"
     owner.mkdir()
-    operator = owner_command(owner, "register", "Builder")
+    operator = OperatorAPI(owner / DATABASE_PATH).register_operator("Builder")
     goals = GoalAPI(owner / DATABASE_PATH)
     goal = goals.create_goal(
         "Deliver the five-city list",
@@ -52,9 +47,7 @@ def deliver(work, item, scratch, name, content):
 
 
 def call(owner, tool, **arguments):
-    return owner_command(
-        owner, "call", "--operator", "Builder", tool, "--json", json.dumps(arguments)
-    )
+    return call_named(owner, tool, arguments)
 
 
 @pytest.mark.parametrize("same_run", [True, False], ids=["same-run", "separate-calls"])
@@ -77,7 +70,7 @@ def test_delivery_and_lost_review_reply(workspace, tmp_path, same_run):
 
         async def read_then_review():
             args = operator_mcp_arguments(workspace=owner, operator_name="Builder")
-            async with stdio_session(args, env={"PATH": os.defpath}) as session:
+            async with stdio_session(args) as session:
                 assert "record_artifact_review" in {
                     tool.name for tool in (await session.list_tools()).tools
                 }
@@ -303,6 +296,8 @@ def test_exit_without_submission_and_worker_projection(
             "started_at",
             "finished_at",
             "artifact_id",
+            "reason",
+            "returned_skills",
         }
         assert entry["artifact_id"] is None
     history = call(owner, "get_goal_activity", goal_id=item["goal_id"])["timeline"]
@@ -353,90 +348,3 @@ def test_nomad_exit_without_submission_survives_cleanup(workspace, prepared_work
         lambda: api(address, f"job/{job}?purge=true", method="DELETE"),
     )
     assert calls == {"attempt_id": attempt_id, "calls": []}
-
-
-@pytest.mark.live
-def test_named_operator_judges_second_attempt(workspace, tmp_path):
-    owner, goals, work, item = workspace
-    goal_id = item["goal_id"]
-    request = f"For goal {goal_id}, review the worker's delivery and decide whether to close the goal. Tell me what you found and what you decided."
-
-    first = deliver(work, item, tmp_path / "first", "first", INCOMPLETE)
-    for name in ("first", "corrected"):
-        expected = (
-            first
-            if name == "first"
-            else deliver(work, item, tmp_path / name, name, CITIES)
-        )
-        scratch = tmp_path / name
-        shutil.rmtree(scratch)
-        work.mark_scratch_cleaned(name)
-        trace = tmp_path / f"{name}.jsonl"
-        result = subprocess.run(
-            [
-                Path(sysconfig.get_path("scripts")) / "operator",
-                "ask",
-                "--operator",
-                "Builder",
-                "--trace-file",
-                trace,
-                request,
-            ],
-            cwd=owner,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=180,
-        )
-        assert result.returncode == 0, result.stderr
-        tool_calls = [
-            event["item"]
-            for line in trace.read_text().splitlines()
-            if (event := json.loads(line))["type"] == "item.completed"
-            and event["item"].get("type") == "mcp_tool_call"
-            and event["item"].get("server") == "harness_mcp"
-            and event["item"].get("status") == "completed"
-            and not event["item"].get("error")
-        ]
-        assert any(
-            entry["tool"] == "read_work_artifact"
-            and entry["arguments"] == {"artifact_id": expected["id"]}
-            for entry in tool_calls
-        ), tool_calls
-        goal = goals.get_goal(goal_id)
-        completion_calls = [
-            entry for entry in tool_calls if entry["tool"] == "complete_goal"
-        ]
-        assert "Esbjerg" in result.stdout, result.stdout
-        if name == "first":
-            assert goal["status"] == "active" and not completion_calls
-            assert re.search(
-                r"missing|misses|omit|absent|left out|only four|four of|does not (?:include|contain)",
-                result.stdout,
-                re.IGNORECASE,
-            ), result.stdout
-        else:
-            assert goal["status"] == "completed" and len(completion_calls) == 1
-            by_id = {
-                entry["evidence_id"]: entry
-                for entry in goals.get_goal_progress(goal_id)["evidence"]
-            }
-            citations = [by_id[eid] for eid in goal["completion"]["evidence_ids"]]
-            assert citations and all(
-                entry["source"] == "artifact_review"
-                and entry["artifact_review"]["artifact_id"] == expected["id"]
-                and entry["revision"] == 1
-                for entry in citations
-            )
-            assert work.list_artifacts(goal_id) == [first, expected]
-            assert work.read_artifact_bytes(first["id"]) == INCOMPLETE.encode()
-            assert work.read_artifact_bytes(expected["id"]) == CITIES.encode()
-            print(
-                json.dumps(
-                    {
-                        "attempts": work.list_artifacts(goal_id),
-                        "decision": goal["completion"],
-                    }
-                )
-            )
-        print(result.stdout)

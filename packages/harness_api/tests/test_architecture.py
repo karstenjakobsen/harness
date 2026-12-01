@@ -8,12 +8,10 @@ import harness_api
 
 PACKAGES = Path(__file__).resolve().parents[2]
 ADAPTER_MODULES = (
-    "click",
     "fastapi",
     "mcp",
     "codex",
     "harness_mcp",
-    "harness_operator",
     "harness_api.app",
     "harness_api.controllers",
     "harness_api.views",
@@ -56,7 +54,7 @@ def import_violations(path, src):
 
 def test_production_import_boundaries():
     violations = []
-    for package in ("harness_api", "harness_operator", "harness_mcp"):
+    for package in ("harness_api", "harness_mcp"):
         src = PACKAGES / package / "src"
         root = src / package
         if package == "harness_api":
@@ -82,12 +80,12 @@ def test_production_import_boundaries():
             "fastapi.Depends",
         ),
         (
-            "harness_operator/commands/get.py",
+            "harness_mcp/server.py",
             "import harness_api.models.accounts as accounts",
             "harness_api.models.accounts",
         ),
         (
-            "harness_operator/commands/get.py",
+            "harness_mcp/server.py",
             "import harness_api as api\napi.database.WorkspaceDatabase",
             "harness_api",
         ),
@@ -104,7 +102,7 @@ def test_production_import_boundaries():
         ),
         ("harness_mcp/server.py", "import sqlite3 as db", "sqlite3"),
         (
-            "harness_operator/commands/get.py",
+            "harness_mcp/server.py",
             "from harness_api import OperatorAPI",
             None,
         ),

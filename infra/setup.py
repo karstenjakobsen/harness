@@ -1,5 +1,9 @@
-"""Provision the local development services behind operator setup."""
+"""Prepare local workers: Nomad, images, worker MCP (Compose), runtime files and the planner operator.
 
+Run from the activated Harness environment: python infra/setup.py [--workspace DIR] [--worker kiro|codex]
+"""
+
+import argparse
 import csv
 import hashlib
 import io
@@ -7,7 +11,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import stat
 import subprocess
 import sys
@@ -15,16 +18,18 @@ from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile
 
 from harness_api import (
     ADMIN_USER_ID,
     DATABASE_PATH,
+    AccountConflictError,
     LaunchPreparationError,
     OperatorAPI,
     WorkAPI,
     WorkerOptions,
     WorkerRuntime,
+    WorkspaceStorageError,
 )
 
 NOMAD_ADDRESS = "http://127.0.0.1:14646"
@@ -37,8 +42,8 @@ class SetupError(RuntimeError):
     pass
 
 
-def _run(*args: str, error: str, allow_missing_unit: bool = False) -> str:
-    env = dict(os.environ)
+def _run(*args: str, error: str, env: dict[str, str] | None = None) -> str:
+    env = {**os.environ, **(env or {})}
     for key in (*PROVIDERS.values(), "CODEX_API_KEY"):
         env.pop(key, None)
     try:
@@ -54,9 +59,7 @@ def _run(*args: str, error: str, allow_missing_unit: bool = False) -> str:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SetupError(error) from exc
-    if result.returncode and not (
-        allow_missing_unit and "LoadState=not-found" in result.stdout.splitlines()
-    ):
+    if result.returncode:
         raise SetupError(error)
     return result.stdout.strip()
 
@@ -65,15 +68,11 @@ def _preflight(checkout: Path) -> str:
     if sys.platform != "linux":
         raise SetupError("Local worker setup requires Linux.")
     if not (checkout / "infra/nomad/cluster.sh").is_file():
-        raise SetupError(
-            "Install operator from the Harness checkout with make install."
-        )
+        raise SetupError("Run infra/setup.py from the Harness checkout.")
     for tool in (
         "bash",
         "docker",
-        "busctl",
         "systemctl",
-        "systemd-run",
         "curl",
         "jq",
         "flock",
@@ -160,185 +159,89 @@ def _publish(path: Path, contents: bytes) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def worker_compose(
+    workspace: Path, worker_host: str = "127.0.0.1"
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    """Compose command and variables for this workspace's worker MCP project."""
+    key = hashlib.sha256(os.fsencode(workspace)).hexdigest()[:16]
+    command = (
+        "docker",
+        "compose",
+        "--project-name",
+        f"harness-worker-{key}",
+        "--file",
+        str(Path(__file__).resolve().parent / "worker/compose.yaml"),
+    )
+    return command, {
+        "HARNESS_WORKSPACE": str(workspace),
+        "HARNESS_UID": str(os.getuid()),
+        "HARNESS_GID": str(os.getgid()),
+        "HARNESS_MCP_HOST": worker_host,
+        "HARNESS_MCP_PORT": str(20000 + int(key, 16) % 40000),
+        "HARNESS_REGISTRY": REGISTRY,
+        "HARNESS_TAG": key,
+    }
+
+
 def _images(
-    checkout: Path, key: str, progress: Callable[[str], None]
+    compose: tuple[str, ...], env: dict[str, str], progress: Callable[[str], None]
 ) -> dict[str, str]:
+    progress("Build Kiro and Codex images")
+    _run(
+        *compose,
+        "build",
+        "kiro-worker",
+        "codex-worker",
+        env=env,
+        error="Could not build the worker images. Check Docker and base image access.",
+    )
     images = {}
-    with TemporaryDirectory(prefix="harness-images-") as directory:
-        context = Path(directory)
-        workers = context / "workers"
-        workers.mkdir()
-        for name in (
-            "Dockerfile",
-            "Dockerfile.Kiro",
-            "codex_worker.py",
-            "kiro_worker.py",
-            "worker_runtime.py",
-        ):
-            shutil.copyfile(checkout / "workers" / name, workers / name)
-        for worker, dockerfile in (
-            ("kiro", "Dockerfile.Kiro"),
-            ("codex", "Dockerfile"),
-        ):
-            progress(f"Build and verify {worker.title()} image")
-            repository = f"{REGISTRY}/harness-{worker}-worker"
-            tag = f"{repository}:{key}"
-            _run(
-                "docker",
-                "build",
-                "--provenance=false",
-                "--tag",
-                tag,
-                "--file",
-                str(workers / dockerfile),
-                str(context),
-                error=f"Could not build the {worker.title()} image. Check Docker and base image access.",
+    for worker in ("kiro", "codex"):
+        progress(f"Publish and verify {worker.title()} image")
+        repository = f"{REGISTRY}/harness-{worker}-worker"
+        pushed = _run(
+            "docker",
+            "push",
+            f"{repository}:{env['HARNESS_TAG']}",
+            error=f"Could not publish the {worker.title()} image to the local registry.",
+        )
+        manifest = re.search(r"\bdigest: (sha256:[0-9a-f]{64})\b", pushed)
+        if not manifest:
+            raise SetupError(
+                f"Docker did not report a manifest digest for {worker.title()}."
             )
-            pushed = _run(
-                "docker",
-                "push",
-                tag,
-                error=f"Could not publish the {worker.title()} image to the local registry.",
-            )
-            manifest = re.search(r"\bdigest: (sha256:[0-9a-f]{64})\b", pushed)
-            if not manifest:
-                raise SetupError(
-                    f"Docker did not report a manifest digest for {worker.title()}."
-                )
-            image = f"{repository}@{manifest[1]}"
-            _run(
-                "docker",
-                "pull",
-                image,
-                error=f"The local Docker Engine cannot pull the pinned {worker.title()} image.",
-            )
-            images[worker] = image
+        image = f"{repository}@{manifest[1]}"
+        _run(
+            "docker",
+            "pull",
+            image,
+            error=f"The local Docker Engine cannot pull the pinned {worker.title()} image.",
+        )
+        images[worker] = image
     return images
 
 
-def _worker_service(workspace: Path, unit: str, port: int, worker_host: str) -> str:
-    def status() -> dict[str, str]:
-        result = _run(
-            "systemctl",
-            "--user",
-            "show",
-            unit,
-            "--property=LoadState,ActiveState,WorkingDirectory,Description,InvocationID,Transient",
-            error=f"Cannot inspect {unit}.",
-            allow_missing_unit=True,
-        )
-        return dict(line.split("=", 1) for line in result.splitlines() if "=" in line)
-
-    description = "Harness workspace worker MCP"
-    host_options = (
-        (f"--allowed-host={worker_host}:{port}", "--allowed-host=127.0.0.1:*")
-        if worker_host != "127.0.0.1"
-        else ()
-    )
-    command = [
-        sys.executable,
-        "-P",
-        "-m",
-        "harness_mcp.worker",
-        "--managed",
-        "--port",
-        str(port),
-        *host_options,
-    ]
-    properties = status()
-    if properties.get("LoadState") == "not-found":
-        try:
-            with socket.socket() as probe:
-                probe.bind(("127.0.0.1", port))
-        except OSError as exc:
-            raise SetupError(f"Worker MCP needs free loopback port {port}.") from exc
-        _run(
-            "systemd-run",
-            "--user",
-            "--collect",
-            f"--unit={unit}",
-            f"--description={description}",
-            f"--working-directory={workspace}",
-            "--property=Type=exec",
-            "--property=UnsetEnvironment=KIRO_API_KEY OPENAI_API_KEY CODEX_API_KEY",
-            *command,
-            error=f"Could not start {unit}. Inspect it with journalctl --user -u {unit}.",
-        )
-        properties = status()
-    if (
-        properties.get("WorkingDirectory") != str(workspace)
-        or properties.get("Description") != description
-        or properties.get("Transient") != "yes"
-        or properties.get("ActiveState") != "active"
-        or not re.fullmatch(r"[a-f0-9]{32}", properties.get("InvocationID", ""))
-    ):
-        raise SetupError(
-            f"Cannot verify the workspace worker service {unit}. Inspect it with systemctl --user status {unit}."
-        )
-    bus = ("busctl", "--user", "--json=short")
-    manager = "org.freedesktop.systemd1"
-    error = f"Cannot verify the start command of workspace worker service {unit}."
-    try:
-        (path,) = json.loads(
-            _run(
-                *bus,
-                "call",
-                manager,
-                "/org/freedesktop/systemd1",
-                f"{manager}.Manager",
-                "GetUnit",
-                "s",
-                unit,
-                error=error,
-            )
-        )["data"]
-        (execution,) = json.loads(
-            _run(
-                *bus,
-                "get-property",
-                manager,
-                path,
-                f"{manager}.Service",
-                "ExecStart",
-                error=error,
-            )
-        )["data"]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise SetupError(error) from exc
-    if not isinstance(execution, list) or execution[:3] != [command[0], command, False]:
-        raise SetupError(
-            f"The workspace worker service {unit} has an unexpected start command. "
-            f"Inspect it with systemctl --user status {unit} before rerunning setup."
-        )
-    return properties["InvocationID"]
-
-
 _PROBE = """
-import json, os, sys, time
+import os, sys, time
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, build_opener
 urlopen = build_opener(ProxyHandler({})).open
-url, invocation = sys.argv[1:]
 if not (os.access("/workspace", os.W_OK | os.X_OK) and os.access("/runtime", os.R_OK | os.X_OK)):
     raise SystemExit("Worker cannot access its workspace or runtime mount")
 for _ in range(20):
     try:
-        with urlopen(url + "/health", timeout=1) as response:
-            if json.load(response) != {"invocation": invocation}:
-                raise SystemExit("Worker MCP service identity differs")
+        urlopen(sys.argv[1] + "/mcp", timeout=1).close()
+    except HTTPError as error:
+        with error:
+            if error.code != 401 or error.headers["WWW-Authenticate"] != 'Bearer realm="harness-worker"':
+                raise SystemExit("Worker MCP did not return the expected authentication challenge")
         break
     except (URLError, TimeoutError):
         time.sleep(0.25)
+    else:
+        raise SystemExit("Worker MCP did not require authentication")
 else:
     raise SystemExit("Worker MCP is unreachable")
-try:
-    urlopen(url + "/mcp", timeout=1).close()
-except HTTPError as error:
-    with error:
-        if error.code != 401 or error.headers["WWW-Authenticate"] != 'Bearer realm="harness-worker"':
-            raise SystemExit("Worker MCP did not return the expected authentication challenge")
-else:
-    raise SystemExit("Worker MCP did not require authentication")
 """
 
 
@@ -378,7 +281,7 @@ def setup_workspace(
     model: str | None = None,
     effort: str | None = None,
 ) -> tuple[WorkerRuntime, dict[str, str], Path, str, WorkerOptions]:
-    checkout = Path(__file__).resolve().parents[4]
+    checkout = Path(__file__).resolve().parents[1]
     workspace = workspace.resolve(strict=True)
     if (model is None) != (effort is None):
         raise SetupError("Supply --model and --effort together.")
@@ -407,10 +310,9 @@ def setup_workspace(
             _directory(directory)
         config = area / "worker-runtime.json"
         previous = _regular(config)
-        key = hashlib.sha256(os.fsencode(workspace)).hexdigest()[:16]
-        unit = f"harness-worker-mcp-{key}.service"
-        port = 20000 + int(key, 16) % 40000
-        base = f"http://{worker_host}:{port}"
+        compose, compose_env = worker_compose(workspace, worker_host)
+        project = compose[3]
+        base = f"http://{worker_host}:{compose_env['HARNESS_MCP_PORT']}"
         provider = credentials / f"{worker}.key"
         user = f"{os.getuid()}:{os.getgid()}"
         fixed = {
@@ -468,7 +370,7 @@ def setup_workspace(
             "registry",
             error=f"Could not start the local image registry at {REGISTRY}. Check Docker and port 14652.",
         )
-        images = _images(checkout, key, progress)
+        images = _images(compose, compose_env, progress)
         runtime = WorkerRuntime(**fixed, node_id=node, image=images[worker])
         runtime.plan("setup-check", worker, "setup-check", "low")
         record = asdict(runtime)
@@ -547,7 +449,16 @@ def setup_workspace(
 
         progress("Verify worker MCP from both worker images")
         WorkAPI(workspace / DATABASE_PATH)
-        invocation = _worker_service(workspace, unit, port, worker_host)
+        _run(
+            *compose,
+            "up",
+            "--build",
+            "--detach",
+            "--wait",
+            "mcp",
+            env=compose_env,
+            error=f"Could not start worker MCP project {project}. Check the port and `docker compose -p {project} logs mcp`.",
+        )
         for name, image in images.items():
             _run(
                 "docker",
@@ -567,8 +478,7 @@ def setup_workspace(
                 "-c",
                 _PROBE,
                 base,
-                invocation,
-                error=f"{name.title()} could not verify workspace mounts or reach {unit} at {base}. Check Docker host networking and service logs.",
+                error=f"{name.title()} could not verify workspace mounts or reach worker MCP project {project} at {base}. Check Docker host networking and `docker compose -p {project} logs mcp`.",
             )
 
         progress("Save private credentials and worker runtime")
@@ -592,6 +502,56 @@ def setup_workspace(
             None,
         )
         operators.register_operator("planner", mission=mission)
-        return runtime, images, config, unit, options
+        return runtime, images, config, project, options
     finally:
         os.close(descriptor)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--workspace", type=Path, default=Path.cwd())
+    parser.add_argument("--worker", choices=PROVIDERS, default="kiro")
+    parser.add_argument("--model", help="Preferred worker model; use with --effort.")
+    parser.add_argument("--effort", help="Preferred effort; use with --model.")
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="Allow replacing the saved runtime or supplied keys.",
+    )
+    args = parser.parse_args()
+
+    def progress(message: str) -> None:
+        print(f"  > {message}", file=sys.stderr)
+
+    print(f"Harness worker setup\n  {args.workspace.resolve()}", file=sys.stderr)
+    try:
+        runtime, images, config, project, options = setup_workspace(
+            args.workspace,
+            args.worker,
+            replace=args.replace,
+            progress=progress,
+            model=args.model,
+            effort=args.effort,
+        )
+    except (SetupError, OSError, AccountConflictError, WorkspaceStorageError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    print("\nReady to prepare and launch workers")
+    for label, value in (
+        ("Operator", "planner"),
+        ("Worker", runtime.worker.title()),
+        ("Model", options.defaults["model"]),
+        ("Effort", options.defaults["effort"]),
+        ("Runtime", config),
+        ("Nomad", runtime.nomad_address),
+        ("Node", runtime.node_id),
+        ("Worker MCP", runtime.mcp_url),
+        ("MCP project", project),
+        *((f"{name.title()} image", image) for name, image in images.items()),
+    ):
+        print(f"  {label.ljust(12)} {value}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

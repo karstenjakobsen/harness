@@ -75,7 +75,7 @@ class WorkerOptions:
             self.select(model=self.defaults["model"], effort=self.defaults["effort"])
         except (TypeError, ValueError, KeyError) as error:
             raise LaunchPreparationError(
-                "Worker options are invalid. Run operator setup to refresh them."
+                "Worker options are invalid. Check .harness/worker-options.json or rerun make setup."
             ) from error
 
     def select(
@@ -114,7 +114,7 @@ class WorkerOptions:
             return options
         except (OSError, TypeError, ValueError) as error:
             raise LaunchPreparationError(
-                "Worker options are unavailable or do not match the configured image. Run operator setup."
+                "Worker options are unavailable or do not match the configured image. Check .harness/worker-options.json or rerun make setup."
             ) from error
 
 
