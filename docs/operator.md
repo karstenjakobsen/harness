@@ -131,10 +131,11 @@ free-form assessment, including any criteria the delivery missed. Harness record
 the worker's submitter attribution and the named operator's reviewer attribution.
 The review contributes no owner-confirmed events and leaves goal status unchanged.
 
-A read in the same run or from a previous run under the same numeric registration
-qualifies. Separate `operator call` invocations work. An identical review retry
-returns the original observation ID even after completion, subject to the same
-registration, revision and artifact checks. A completed or revoked goal rejects
+A successful read earlier in the same run qualifies. A returned read from
+another run under the same numeric registration also qualifies, even if the
+other run started later. Separate `operator call` invocations work. An identical
+review retry returns the original observation ID even after completion, subject
+to the same registration, revision and artifact checks. A completed or revoked goal rejects
 new assessments.
 
 When the operator judges the evidence sufficient and is asked to close the goal,

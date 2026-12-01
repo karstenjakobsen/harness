@@ -196,6 +196,31 @@ def test_review_write_is_hidden_and_denied_without_named_registration(workspace)
     assert goals.get_goal_progress(goal_id)["evidence"] == []
 
 
+def test_rejected_worker_call_read_is_only_audited_on_the_attempt_goal(workspace):
+    owner, goals, work, item = workspace
+    attempt = work.create_attempt("audit-target", item["id"])
+    unrelated = goals.create_goal("Unrelated goal")
+
+    async def verify():
+        run = goals.start_run()
+        args = operator_mcp_arguments(workspace=owner, run_id=run["id"])
+        async with stdio_session(args) as session:
+            result = await session.call_tool(
+                "list_worker_calls",
+                {"attempt_id": attempt["id"], "goal_id": unrelated["id"]},
+            )
+            assert result.isError
+
+    asyncio.run(verify())
+    related = goals.get_goal_activity(item["goal_id"])["timeline"]
+    (denied,) = [entry for entry in related if entry["kind"] == "call"]
+    assert denied["tool"] == "list_worker_calls" and denied["outcome"] == "denied"
+    assert all(
+        entry["kind"] != "call"
+        for entry in goals.get_goal_activity(unrelated["id"])["timeline"]
+    )
+
+
 def verify_exit_history(owner, goals, work, goal_id, attempt_id, cleanup):
     attempt_target = {"attempt_id": attempt_id}
     before = call(owner, "inspect_attempt_execution", **attempt_target)

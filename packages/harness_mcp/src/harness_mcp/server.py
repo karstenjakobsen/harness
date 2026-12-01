@@ -207,6 +207,7 @@ class HarnessServer(FastMCP):
                         "create_goal",
                         "get_run",
                         "get_worker_options",
+                        "list_worker_calls",
                         *SKILL_TOOLS,
                     )
                     else None,

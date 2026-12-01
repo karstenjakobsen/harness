@@ -2125,6 +2125,7 @@ class WorkAPI(WorkspaceDatabase):
             self._review_call(db, call, "list_worker_calls", attempt_id)
             attempt = self._attempt(db, attempt_id)
             item = self._item(db, attempt["work_item_id"])
+            self._owner_goal(db, item["goal_id"])
             result = WorkerCallHistory(
                 attempt_id=attempt_id,
                 calls=[

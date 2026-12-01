@@ -1823,7 +1823,7 @@ class GoalAPI(WorkspaceDatabase):
                 JOIN run_calls AS content USING (run_id, sequence)
                 JOIN operator_runs AS run ON run.id = read.run_id
                 WHERE run.owner_user_id = :owner AND run.standing_operator_id = :reviewer
-                  AND (read.run_id, read.sequence) < (:run_id, :sequence)
+                  AND (read.run_id != :run_id OR read.sequence < :sequence)
                   AND content.tool = 'read_work_artifact' AND content.outcome = 'returned'
                   AND content.resolved_artifact_id = :artifact AND read.goal_id = :goal
                   AND json_extract(read.result, '$.content_status') = 'available'

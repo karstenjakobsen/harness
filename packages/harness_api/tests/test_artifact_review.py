@@ -147,6 +147,26 @@ def test_review_rejects_unqualified_reads_and_preserves_existing_evidence(
         )
 
 
+def test_review_uses_returned_content_from_an_overlapping_run(reviewable, tmp_path):
+    _, goals, work, item = reviewable
+    goal_id = item["goal_id"]
+    artifact = deliver(work, item, tmp_path / "delivery", "delivered", b"readable")
+    artifact_id = artifact["id"]
+    review_run = goals.start_run(operator_name="Builder")
+    read_run = goals.start_run(operator_name="Builder")
+    read = content_call(goals, work, read_run, artifact_id)
+    goals.finish_run(read_run["id"], "succeeded")
+
+    review = goals.record_artifact_review(
+        goal_id,
+        1,
+        artifact_id,
+        "Reviewed.",
+        call=review_call(goals, review_run, goal_id, 1, artifact_id),
+    )
+    assert review["artifact_review"]["content_read"] == read
+
+
 @pytest.mark.parametrize("final_status", ["completed", "revoked"])
 def test_concurrent_review_retry_and_terminal_status(
     reviewable, tmp_path, final_status

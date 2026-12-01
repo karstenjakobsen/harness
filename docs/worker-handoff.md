@@ -591,6 +591,9 @@ required; every tool requires a recorded run and appends audit history.
 | `read_work_artifact(artifact_id)` | `WorkAPI.read_work_artifact` | The named immutable artifact's metadata and full UTF-8 text when supported. Reads saved bytes, never scratch or the goal's newest artifact implicitly. |
 | `list_worker_calls(attempt_id)` | `WorkAPI.review_worker_calls` | Ordered worker calls for the exact attempt, limited to tool, outcome, start and finish timestamps, and artifact ID. An empty list means no calls were recorded for the known attempt. |
 
+`list_worker_calls` requires a visible goal and associates the audit with the
+attempt's goal. Attempts from deleted goals are unavailable through this tool.
+
 `get_goal_work` exposes all visible work items and attempts, ordered by item ID
 and then attempt creation time/ID. An empty `items` list means no work item; an
 attempt with `artifact=null` has no submitted artifact. Keep the brief, attempt,

@@ -150,3 +150,19 @@ exited before startup or teardown.
 selected tests. Changed Python files passed lint and formatting.
 Repository-wide `make check` failed on an existing Ruff issue in
 `workers/worker_runtime.py`. See the [acceptance capture](SLICE30_EVIDENCE.md).
+
+### Review follow-up
+
+A returned artifact read qualifies across overlapping runs under the same numeric
+registration. Reads within a run still precede the review call in that run's
+sequence. Worker-call history now follows the exact attempt's goal in the audit
+and requires that goal to be visible, including for previously delegated work.
+
+The three regression cases reproduced the reported failures before the changes.
+The focused offline run passed all 31 tests. `make test` passed 647 tests.
+Changed Python files passed lint and formatting. `make check` still reports the
+existing Ruff issue in `workers/worker_runtime.py`.
+
+`make test-live` passed 14 of 15 tests, including the Slice 30 delivery
+test. The membership test's wording assertion rejected a reply that correctly
+asked for confirmation. That test passed on a focused rerun.
