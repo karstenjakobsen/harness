@@ -16,7 +16,7 @@ compose() { docker compose --project-name "$project" --file infra/nomad/compose.
 fail() { echo "$*" >&2; exit 1; }
 
 start_server() {
-    if ! compose up --wait --wait-timeout 60 "$@" server; then
+    if ! compose up --wait --wait-timeout 60 server; then
         compose logs --tail 20 server >&2
         return 1
     fi
@@ -89,19 +89,6 @@ down() {
 case "${1:-}" in
     server) start_server ;;
     agent) client_session && start_client ;;
-    setup)
-        client_session
-        if [[ $(compose ps --status running --quiet server) && $unit_link -ef $source_unit ]] &&
-            systemctl --user is-active --quiet "$unit" && node=$(ready_node); then
-            printf '%s\n' "$node"
-        else
-            if [[ -e $unit_link || -L $unit_link ]]; then
-                [[ $unit_link -ef $source_unit ]] || fail "Another unit already owns $unit_link."
-            fi
-            start_server --no-recreate >&2
-            start_client
-        fi
-        ;;
     registry) compose --profile workers up --no-recreate --wait --wait-timeout 60 registry ;;
     down) down ;;
     identity)
@@ -118,5 +105,5 @@ case "${1:-}" in
         [[ -z $container && -z $volumes && ! -L $unit_link ]] && ! systemctl --user is-active --quiet "$unit" ||
             fail "Cold-start evidence requires the project cluster and its data volume to be down."
         ;;
-    *) fail "Expected server, agent, setup, registry, down, identity, or assert-down." ;;
+    *) fail "Expected server, agent, registry, down, identity, or assert-down." ;;
 esac

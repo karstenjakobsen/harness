@@ -5,8 +5,7 @@
 Run `make api` from the workspace root to serve the workspace API. Open
 [the API docs](http://127.0.0.1:8000/docs) to try the endpoints.
 
-Use `operator call --operator NAME list_goals` to list the current workspace’s goals. To list goals
-from a running HTTP server, request its `/goals` endpoint directly.
+Use the `list_goals` MCP tool or request the running HTTP server’s `/goals` endpoint.
 
 ```sh
 curl --fail --silent --show-error http://127.0.0.1:8000/goals

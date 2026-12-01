@@ -5,7 +5,7 @@ RUN = $(UV) run --locked
 PYTEST = $(RUN) --all-packages pytest
 DEV_DB = .harness/goals.sqlite3
 
-.PHONY: install api check format reset-db test test-live test-live-extended test-nomad \
+.PHONY: install api check format reset-db test test-nomad \
 	worker-image nomad-server nomad-agent nomad-up nomad-down codebase-memory-setup codebase-memory-run
 
 install:
@@ -32,12 +32,7 @@ reset-db:
 	rm -f $(DEV_DB) $(DEV_DB)-wal $(DEV_DB)-shm $(DEV_DB)-journal
 
 test:
-	$(PYTEST) -m "not live and not nomad"
-
-test-live:
-	$(PYTEST) -s -m "live and not nomad"
-
-test-live-extended: test-live
+	$(PYTEST) -m "not nomad"
 
 test-nomad: nomad-up
 	HARNESS_NOMAD_ADDR=$(NOMAD_ADDR) $(PYTEST) -q -s -m nomad

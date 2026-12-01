@@ -1,77 +1,20 @@
 # Command catalog
 
-Entry points: the [operator CLI](#operator-cli), the [MCP servers](#mcp-tools), the
+Entry points are the [MCP servers](#mcp-tools), the
 [Python and HTTP interfaces](#public-python-and-http-interfaces), the
 [Make targets](#make-targets) and the [Nomad launcher](#nomad-launcher).
 
-## Quick start
-
 Run `make install`, then activate `.venv` with `source .venv/bin/activate`.
-`operator` and `harness-operator` are equivalent executables. From the repository
-root, `uv run --locked --package harness-operator operator` also works.
-`operator --help` is the public command inventory for `register`, `ask`, `call` and `setup`.
-
-## Operator CLI
-
-All commands accept `--workspace PATH`, defaulting to the caller's working
-directory. The database is `.harness/goals.sqlite3` beneath that destination.
-The CLI always uses the built-in owner `admin` and does not contact the HTTP API.
-
-| Command | What it does |
-| --- | --- |
-| `operator setup [--workspace PATH] [--worker kiro\|codex] [--model MODEL --effort EFFORT] [--replace]` | Prepares local workers and registers `planner` if missing. Builds both images, captures the selected image's model catalog without credentials or networking, and saves validated defaults. Verifies Nomad and worker MCP. `--replace` permits changing saved runtime, defaults or supplied keys. Reruns preserve existing preferences and registration. |
-| `operator register NAME [--workspace PATH] [--mission TEXT]` | Returns the active registration as JSON. An identical repeat returns the same numeric ID. A different mission for an active name conflicts. |
-| `operator ask [--operator NAME] [--workspace PATH] [--trace-file PATH] [--launch-config PATH] [MESSAGE]` | Starts one recorded Codex conversation. A named session may use its operator MCP tools; plain ask remains advisory. Accepts a quoted message, piped input or a prompted message. |
-| `operator call --operator NAME [--workspace PATH] --list` | Discovers tools from the shipped named stdio server and prints JSON with tool names, input schemas and metadata. Starts no AI session. Cannot be combined with a tool or `--json`. |
-| `operator call --operator NAME [--workspace PATH] [--launch-config PATH] TOOL [--json OBJECT]` | Invokes one operator MCP tool with the supplied JSON object, defaulting to `{}`. Prints its structured result as JSON, or the MCP result envelope when there is no structured result. |
-
-```sh
-operator register planner
-operator call --operator planner --list
-operator call --operator planner create_goal --json '{"title":"Write hello.py","retry_key":"hello"}'
-operator call --operator planner get_goal_tree --json '{"goal_id":1}'
-operator call --operator planner delegate_work --json '{"goal_id":1,"expected_revision":1,"brief":"Write hello.py and submit it.","workspace_input":{"source_path":null,"base_sha":null},"retry_key":"hello-brief"}'
-operator call --operator planner get_goal_work --json '{"goal_id":1}'
-operator ask --operator planner "Review my saved goal and suggest the next step."
-```
-
-Use IDs returned by tools in subsequent calls. Successful `register` and `call` stdout is
-machine-readable JSON. `setup` prints progress on stderr and a human-readable
-summary on stdout. `ask` prints the assistant reply. Invalid JSON, startup failures and tool errors return
-nonzero with diagnostics on stderr.
-
-### Behavior
-
-- `call` uses the MCP client library and the same shipped server as external local
-  clients. That server owns the recorded run and audits tool invocations. New
-  operator tools require no Click changes.
-- `ask` requires an installed, signed-in Codex CLI (`codex login --device-auth`);
-  registration itself needs no Codex login. The resolved workspace is also the
-  working directory for Codex and its operator MCP subprocess, so file reads use
-  the selected project.
-- A trace file is created exclusively with private permissions and records Codex
-  events separately from the reply.
-- `--launch-config` passes trusted prepared inputs at server startup; tool
-  arguments remain exactly those advertised by MCP.
-
-### Registration and authority
-
-Named startup imports the committed skill catalog and binds the numeric
-registration. Registration authorizes existing operator MCP tools, rechecked on
-every write. Creation retry keys belong to that registration across runs.
-Revocation remains available through `OperatorAPI.unregister_operator` and HTTP;
-it invalidates open sessions. Registering the same name afterward creates a new
-identity and does not revive old sessions. [Session and authority details](docs/operator.md)
-
-### Out of scope
-
-Owner administration, scoped-grant selection and direct goal/run/work commands are
-outside this CLI. Public Python and HTTP operations retain their independent
-contracts. [Worker preparation and its separate endpoint](docs/worker-handoff.md)
+[Register a workspace operator and connect your agent](docs/operator.md#connect-kiro-over-local-stdio).
 
 ## MCP tools
 
-Operator server: `uv run --package harness-mcp harness_mcp`. Worker server:
+Operator server: `python -P -m harness_mcp.server --workspace PATH --operator NAME`.
+Named startup imports the committed skill catalog and opens one recorded run.
+Use `--launch-config PATH` for owner-prepared launch references or `--run-id ID`
+to attach a caller-managed run. `--workspace` defaults to the current directory.
+
+Worker server:
 `python -P -m harness_mcp.worker --workspace PATH`; its Bearer credential fixes the
 attempt and exact grant.
 
@@ -144,8 +87,6 @@ Variables: `UV` (default `uv`), `WORKER_IMAGE` (default `harness-worker:slice10`
 | `make check`, `make format` | Check lint/formatting, or apply formatting. |
 | `make reset-db` | Delete the dev database `.harness/goals.sqlite3`; the next start recreates it from `schema.sql`. Stop the API first. |
 | `make test` | Run offline package tests, including the installed API wheel and worker entrypoints. |
-| `make test-live` | Run signed-in operator acceptance separately, excluding Nomad worker cases. |
-| `make test-live-extended` | Alias for `test-live`; retained contract. |
 | `make test-nomad` | Start/reuse the local cluster and test deterministic workloads through `NomadBackend`. |
 | `make worker-image [WORKER_IMAGE=TAG]` | Build the Codex image from `workers/Dockerfile`. [Both worker builds](docs/worker-handoff.md#build-worker-images) |
 | `make nomad-server`, `make nomad-agent` | Start the local server, then the Docker-capable host client. |

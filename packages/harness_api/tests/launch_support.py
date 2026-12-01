@@ -1,41 +1,21 @@
 """Acceptance-only owner setup and shipped stdio consumer; never imported by production."""
 
 import asyncio
-import json
 import os
-import subprocess
 import sys
-import sysconfig
-import tomllib
 from contextlib import asynccontextmanager
 from datetime import timedelta
-from itertools import pairwise
-from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from harness_api import DATABASE_PATH, GoalAPI, WorkAPI
+from harness_api import DATABASE_PATH, GoalAPI, OperatorAPI, WorkAPI
 from harness_mcp.startup import operator_mcp_arguments
-from harness_operator.codex import ask_codex
-
-
-def owner_command(workspace, *args):
-    result = subprocess.run(
-        [str(Path(sysconfig.get_path("scripts")) / "operator"), *map(str, args)],
-        cwd=workspace,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
 
 
 def prepare_owner(workspace, attempt_id, scratch):
     workspace.mkdir(exist_ok=True)
-    operator = owner_command(workspace, "register", "Builder")
+    operator = OperatorAPI(workspace / DATABASE_PATH).register_operator("Builder")
     goal = GoalAPI(workspace / DATABASE_PATH).create_goal("Produce a file for review")
     work = WorkAPI(workspace / DATABASE_PATH)
     item = work.create_work_item(
@@ -50,38 +30,8 @@ def prepare_owner(workspace, attempt_id, scratch):
     return work, goal, item, grant
 
 
-def capture_ask_startup(monkeypatch, workspace, grant_id, config):
-    """Capture Codex's configured stdio args without starting an AI session."""
-    captured = {}
-
-    def capture(command, **options):
-        assert command[0] == "codex"
-        parsed = tomllib.loads(
-            "\n".join(value for flag, value in pairwise(command) if flag == "-c")
-        )
-        captured.update(parsed["mcp_servers"]["harness_mcp"])
-        return subprocess.CompletedProcess(command, 0)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", capture)
-        assert (
-            ask_codex(
-                "Launch when ready.",
-                workspace=workspace,
-                launch_grant_id=grant_id,
-                launch_config=config,
-            )
-            == 0
-        )
+def scoped_launch_session(workspace, grant_id, config):
     goals = GoalAPI(workspace / DATABASE_PATH)
-    # ask has finished the captured session; acceptance starts a fresh recorded
-    # run with exactly the same grant and shared startup construction.
-    prior = goals.get_run(1)
-    assert prior["launch_grant_id"] == grant_id
-    expected = operator_mcp_arguments(
-        workspace=workspace, run_id=1, launch_grant_id=grant_id, launch_config=config
-    )
-    assert captured["args"] == expected
     run = goals.start_run(launch_grant_id=grant_id)
     args = operator_mcp_arguments(
         workspace=workspace,
@@ -93,12 +43,11 @@ def capture_ask_startup(monkeypatch, workspace, grant_id, config):
 
 
 @asynccontextmanager
-async def stdio_session(args, *, env=None):
+async def stdio_session(args):
     params = StdioServerParameters(
         command=sys.executable,
         args=args,
-        env=env
-        or {**os.environ, "PATH": "", "CODEX_HOME": "/nonexistent/launch-no-ai"},
+        env={"PATH": os.defpath},
     )
     async with (
         stdio_client(params) as (reader, writer),
@@ -122,5 +71,22 @@ def invoke_stdio(args, attempt_id, *, authorized):
             )
             assert result.isError is not authorized, result
             return result.structuredContent
+
+    return asyncio.run(invoke())
+
+
+def call_named(
+    workspace, tool, arguments, *, operator="Builder", launch_config=None, succeeds=True
+):
+    async def invoke():
+        args = operator_mcp_arguments(
+            workspace=workspace, operator_name=operator, launch_config=launch_config
+        )
+        async with stdio_session(args) as session:
+            result = await session.call_tool(tool, arguments)
+            assert result.isError is not succeeds, result
+            if succeeds:
+                return result.structuredContent
+            return " ".join(part.text for part in result.content if part.type == "text")
 
     return asyncio.run(invoke())

@@ -1,11 +1,10 @@
-"""Slice 24 cold acceptance through CLI setup and the shipped stdio process."""
+"""Named sessions through the shipped stdio process."""
 
 import sqlite3
 import sys
 from contextlib import closing
 
 import pytest
-from launch_support import owner_command
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_list_goals import workspace_client
@@ -41,7 +40,7 @@ def assert_no_grants(workspace):
 async def test_named_initialization_guides_external_clients_to_operator_skills(
     tmp_path,
 ):
-    owner_command(tmp_path, "register", "planner")
+    OperatorAPI(tmp_path / DATABASE_PATH).register_operator("planner")
     parameters = StdioServerParameters(
         command=sys.executable,
         args=operator_mcp_arguments(workspace=tmp_path, operator_name="planner"),
@@ -68,7 +67,7 @@ async def test_named_initialization_guides_external_clients_to_operator_skills(
 
 @pytest.mark.anyio
 async def test_register_once_write_reconnect_revoke_without_grants(tmp_path):
-    operator = owner_command(tmp_path, "register", "planner")
+    operator = OperatorAPI(tmp_path / DATABASE_PATH).register_operator("planner")
     owner_goal = GoalAPI(tmp_path / DATABASE_PATH).create_goal("Owner goal")
     args = operator_mcp_arguments(workspace=tmp_path, operator_name="planner")[3:]
     api = GoalAPI(tmp_path / DATABASE_PATH)
@@ -134,7 +133,7 @@ async def test_register_once_write_reconnect_revoke_without_grants(tmp_path):
         for retry_args in (root_args, {**root_args, "retry_key": "new"}):
             denied = await first.call_tool("create_goal", retry_args)
             assert denied.isError
-        replacement = owner_command(tmp_path, "register", "planner")
+        replacement = OperatorAPI(tmp_path / DATABASE_PATH).register_operator("planner")
         assert replacement["id"] != operator["id"]
         denied = await first.call_tool("create_subgoal", child_args)
         assert denied.isError
@@ -161,7 +160,7 @@ async def test_register_once_write_reconnect_revoke_without_grants(tmp_path):
 
 @pytest.mark.anyio
 async def test_advisory_discovery_and_direct_writes_remain_denied(tmp_path):
-    owner_command(tmp_path, "register", "planner")
+    OperatorAPI(tmp_path / DATABASE_PATH).register_operator("planner")
     api = GoalAPI(tmp_path / DATABASE_PATH)
     # Workspace access alone retains its original three-read surface.
     async with workspace_client(tmp_path, "--workspace", str(tmp_path)) as plain:
@@ -232,7 +231,7 @@ def test_named_stdio_rejects_invalid_identity_before_creating_run(tmp_path, sele
 
     from harness_api import OperatorAPI, RunNotFoundError
 
-    operator = owner_command(tmp_path, "register", "planner")
+    operator = OperatorAPI(tmp_path / DATABASE_PATH).register_operator("planner")
     extra = []
     name = "planner"
     if selector == "missing":
@@ -268,7 +267,7 @@ def test_named_stdio_rejects_invalid_identity_before_creating_run(tmp_path, sele
 
 @pytest.mark.anyio
 async def test_named_completion_returns_operator_attribution_without_a_grant(tmp_path):
-    operator = owner_command(tmp_path, "register", "reviewer")
+    operator = OperatorAPI(tmp_path / DATABASE_PATH).register_operator("reviewer")
     goal = GoalAPI(tmp_path / DATABASE_PATH).create_goal("Join library")
     report = GoalAPI(tmp_path / DATABASE_PATH).record_observation(
         goal["id"],

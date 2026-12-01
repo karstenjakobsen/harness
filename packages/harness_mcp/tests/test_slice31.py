@@ -1,13 +1,12 @@
-"""Goal 1 replay: the installed operator reads one graph of everything linked to a goal."""
+"""Goal 1 replay: the shipped stdio server returns one graph of everything linked to a goal."""
 
 import asyncio
 import copy
 import json
-import os
 
-from launch_support import owner_command, stdio_session
+from launch_support import call_named, stdio_session
 
-from harness_api import DATABASE_PATH, GoalAPI, WorkAPI, read_skill_catalog
+from harness_api import DATABASE_PATH, GoalAPI, OperatorAPI, WorkAPI, read_skill_catalog
 from harness_mcp.startup import operator_mcp_arguments
 
 pytest_plugins = ("test_nomad", "test_nomad_worker_live")
@@ -19,22 +18,20 @@ SCRIPT = "#!/usr/bin/env bash\necho 'Hello, world!'\n"
 
 
 def call(owner, tool, **arguments):
-    return owner_command(
-        owner, "call", "--operator", "Builder", tool, "--json", json.dumps(arguments)
-    )
+    return call_named(owner, tool, arguments)
 
 
 def test_goal_one_replay_graph(tmp_path, cluster, worker_inputs):
     owner = tmp_path / "owner"
     owner.mkdir()
-    operator = owner_command(owner, "register", "Builder")
+    operator = OperatorAPI(owner / DATABASE_PATH).register_operator("Builder")
     goals = GoalAPI(owner / DATABASE_PATH)
     goals.skills.import_catalog(read_skill_catalog())
     work = WorkAPI(owner / DATABASE_PATH)
 
     async def plan_and_delegate():
         args = operator_mcp_arguments(workspace=owner, operator_name="Builder")
-        async with stdio_session(args, env={"PATH": os.defpath}) as session:
+        async with stdio_session(args) as session:
 
             async def tool(name, **arguments):
                 result = await session.call_tool(name, arguments)
@@ -70,6 +67,17 @@ def test_goal_one_replay_graph(tmp_path, cluster, worker_inputs):
     call(owner, "list_skills")  # A separate run with no goal link stays out.
     lone = session_run + 1
     assert [c["tool"] for c in goals.get_run(lone)["calls"]] == ["list_skills"]
+
+    OperatorAPI(owner / DATABASE_PATH).register_operator("Reviewer")
+    review_work = call_named(
+        owner, "get_goal_work", {"goal_id": goal_id}, operator="Reviewer"
+    )
+    [saved] = review_work["items"]
+    assert saved["id"] == item["id"] and saved["brief"] == BRIEF
+    assert saved["committing_call"] == item["committing_call"]
+    assert saved["attempts"] == []
+    history = call_named(owner, "get_run", {"run_id": session_run}, operator="Reviewer")
+    assert history["operator_id"] == operator["id"]
 
     # Owner fixture: the worker reads its brief, submits, and the scheduler exits 0.
     backend, jobs, _, allocations, _ = cluster

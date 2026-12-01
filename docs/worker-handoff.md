@@ -7,90 +7,33 @@ owner/operator decisions. Run `make install` before using the public Python API.
 
 ## Set up a local worker runtime
 
-Run `make install` from the Harness checkout and activate `.venv`. From a
-systemd user session on Linux, export the selected provider's key, then run:
-
-```sh
-operator setup                            # KIRO_API_KEY, current directory
-operator setup --worker codex             # OPENAI_API_KEY, current directory
-operator setup --workspace /path/to/workspace
-```
-
-Setup uses the local Docker Engine at `/var/run/docker.sock`, Docker Compose,
-and the [local Nomad prerequisites](local-nomad.md#local-nomad-workloads).
-It starts or reuses the checkout's Nomad cluster and local image registry,
-builds and verifies both worker images, and checks that both containers can
-reach the workspace's managed worker MCP service with host networking.
-The service listens on loopback. Setup advertises `host.docker.internal` on
-Docker Desktop so containers can reach that listener.
-The readiness summary gives the selected worker, runtime file, node, service and
-pinned image references. The selected provider key is required. Setup saves the
-other key when its environment variable is present. Worker MCP still requires a
-separate credential for each attempt.
-
-After verifying and saving the runtime, setup registers the default `planner`
-operator under `admin` in the selected workspace. An existing planner keeps its
-numeric ID and mission. Registration authorizes its named local MCP sessions;
-setup's readiness summary includes the operator name. Other operator names still
-use `operator register NAME`.
-
-Rerun with the same settings to reuse the service and workspace. Setup verifies
-the service's working directory and full start command before reuse. If a saved
-key or runtime differs, review the change and run again with `--replace` to accept
-it. This also switches the selected worker. Provider keys live in private files
-under `.harness/credentials/`. Prepared attempts retain their saved binding and
-staged key. Setup writes the runtime configuration after verifying dependencies.
-After an interrupted run, rerun the same command to finish any missing steps.
-
-The user service stays running after setup exits. Use the unit name printed by
-setup with `systemctl --user status UNIT` or `journalctl --user -u UNIT`.
-Stop just that workspace's service with `systemctl --user stop UNIT` once its
-workers are finished. Rerun setup if the service is no longer running. A port
-conflict is reported with the reserved workspace port.
+On Linux, build the selected worker image and make its digest-pinned
+reference available to the Nomad client's Docker Engine. Start the
+[local cluster](local-nomad.md#local-nomad-workloads) with `make nomad-up`.
+Run `python -P -m harness_mcp.worker --workspace /absolute/path/to/workspace`
+in the activated environment. Configure the [runtime file](#prepare-and-launch-through-a-named-operator)
+with the client ID, image, endpoint, private provider file and two host roots.
+Keep the worker MCP server running while attempts use it.
 
 ## Worker models and defaults
 
-Setup runs `harness-worker options` in the selected digest-pinned image with
-networking disabled and no provider or attempt credentials. It saves the result
-as `.harness/worker-options.json`, including worker, image, CLI source, UTC
-observation time, `models` (`id` and `efforts`) and `defaults` (`model`, `effort`).
-Kiro uses its worker-owned model/effort catalog, with its first model and low
-effort as initial defaults. Codex uses `codex debug models --bundled`, selecting
-the first model with reasoning levels and medium effort when supported, otherwise
-its first effort. These are initial workspace preferences, not account access
-checks or provider recommendations.
-
-Read them through MCP:
+Capture the options for that same pinned image with no network or credentials.
+Set `image` to the exact image reference from the runtime file and
+`workspace` to the workspace path. Run this from the checkout:
 
 ```sh
-operator call --operator planner get_worker_options
-operator setup --model MODEL_FROM_OPTIONS --effort EFFORT_FROM_OPTIONS --replace
+mkdir -p "$workspace/.harness"
+options=$(docker run --rm --network none "$image" options) || exit 1
+jq --arg image "$image" '. + {image: $image, observed_at: (now | todateiso8601)}' \
+  <<<"$options" >"$workspace/.harness/worker-options.json"
 ```
 
-An identical setup rerun preserves owner preferences and the original matching
-snapshot. A same-worker image update with `--replace` retains those preferences
-when the new catalog supports them. If it does not, setup stops before publishing;
-supply a supported `--model`/`--effort` pair to replace them explicitly. Switching
-workers uses the new worker's defaults unless an override is supplied.
-Changed saved defaults require `--replace`. Model and effort overrides
-must be supplied together. A missing, malformed or mismatched snapshot returns
-`status=unavailable` from MCP and tells the owner to refresh setup; invalid saved
-metadata may require `--replace`. Discovery never starts a container, reads a
-provider key or contacts a provider. It exposes no private paths or credentials.
-
-For manual runtime provisioning, capture the same `harness-worker options`
-protocol from the selected image and save a public `WorkerOptions` snapshot with
-that image digest and the UTC observation time beside `worker-runtime.json`.
-Both bare `sha256:…` and `repository@sha256:…` image references are supported;
-the options and runtime must contain the same reference.
-The public type validates catalog shape and defaults. Explicit preparation
-arguments still require a matching snapshot for early validation. Preference
-and observation-time changes do not change execution bindings; retries use saved
-selections, and real runtime/image changes still conflict.
-
-This slice extends the unversioned SQLite schema to audit workspace option reads.
-Use a fresh workspace when moving from an older schema. Refreshing only a missing
-options file on the current schema needs no database reset.
+Read the saved catalog through `get_worker_options`. To change workspace
+defaults, edit the `defaults.model` and `defaults.effort` pair to a supported
+combination. Refresh the snapshot when changing the configured image.
+A missing, invalid or mismatched snapshot returns `status=unavailable`.
+The snapshot describes image capabilities. Provider account access is checked
+when running the worker. Preparation retries retain the original selection.
 
 ## Build worker images manually
 
@@ -107,26 +50,12 @@ supplies the actual numeric task UID:GID. Use a digest-pinned image for submissi
 Image builds start no AI sessions. See [local Nomad](local-nomad.md) for cluster
 prerequisites and the destructive effect of cluster teardown.
 
-## Current CLI boundary
-
-The operator CLI exposes `register`, `ask`, `call` and the local owner command `setup`. A named operator can save
-a work brief with `delegate_work`, stage it with `prepare_attempt`, and launch
-it with `launch_attempt` through MCP, including `call`. The owner sets up the
-runtime once. Owner grants and artifact export use `WorkAPI`. Worker MCP keeps a separate HTTP endpoint and
-its exact attempt credential; operator registration never substitutes for it.
-
 ## Delegate a work brief through MCP
 
-In a fresh workspace, register a named operator and create a goal through `call`.
-Use the returned goal ID and current revision in the delegation arguments:
-
-```sh
-operator register planner
-operator call --operator planner create_goal --json '{"title":"Write a report","retry_key":"goal"}'
-operator call --operator planner delegate_work --json '{"goal_id":1,"expected_revision":1,"brief":"Write report.txt listing the five largest Danish cities, one per line, and submit it.","workspace_input":{"source_path":null,"base_sha":null},"retry_key":"report"}'
-operator register reviewer
-operator call --operator reviewer get_goal_work --json '{"goal_id":1}'
-```
+[Connect a named operator](operator.md#connect-kiro-over-local-stdio) and call
+`create_goal`. Use the returned goal ID and revision as `goal_id` and
+`expected_revision` in `delegate_work`. Provide the brief, a retry key and
+`workspace_input` with null values for an empty workspace.
 
 `delegate_work(goal_id, expected_revision, brief, workspace_input, retry_key)`
 returns the immutable `WorkItem`, including its ID, exact brief, goal ID and
@@ -157,9 +86,8 @@ call. Recorded reads append audit history and contact no scheduler.
 
 ## Prepare and launch through a named operator
 
-Use a workspace with the current schema. Run [operator setup](#set-up-a-local-worker-runtime)
-for local workers, or configure `.harness/worker-runtime.json` manually on the
-Linux host that shares paths with the selected Nomad client:
+In a workspace with the current schema, configure `.harness/worker-runtime.json`
+on the Linux host that shares paths with the selected Nomad client:
 
 ```json
 {
@@ -168,7 +96,7 @@ Linux host that shares paths with the selected Nomad client:
   "worker": "codex",
   "image": "<worker repository>@sha256:<64 lowercase hex characters>",
   "user": "1000:1000",
-  "mcp_url": "http://127.0.0.1:8080/mcp",
+  "mcp_url": "http://127.0.0.1:8001/mcp",
   "auth": "auth-json",
   "provider_file": "/absolute/private/codex/auth.json",
   "scratch_root": "/absolute/scratch",
@@ -186,18 +114,10 @@ containing the worker's API key. Kiro requires `api-key`. Run the separate
 at a URL reachable from that client. The runtime uses dynamic host volumes in
 Nomad's default namespace. [Nomad host volume API](https://developer.hashicorp.com/nomad/api-docs/volumes#register-dynamic-host-volume)
 
-After delegating an empty-input brief, register the operator that will launch it
-and use the returned work item ID:
+After delegating an empty-input brief, call `prepare_attempt` with the work item
+ID and a retry key. Pass its returned attempt ID to `launch_attempt`. Your
+named agent can also perform these calls when asked to launch work by goal ID.
 
-```sh
-operator register builder
-operator call --operator builder prepare_attempt --json \
-  '{"work_item_id":1,"retry_key":"hello-attempt"}'
-operator call --operator builder launch_attempt --json '{"attempt_id":"RETURNED_ATTEMPT_ID"}'
-```
-
-With the same runtime in place, a named `operator ask` or named Kiro stdio
-session can also handle “Launch the work we just delegated for goal 1.”
 `prepare_attempt` requires an active named registration, an open goal at the
 brief's revision and empty workspace input. Existing scoped sessions cannot
 prepare. Preparation reserves one attempt before staging resources. It saves a
@@ -426,10 +346,10 @@ cleanup and revocation. Exit status, artifact submission and goal completion are
 separate facts.
 
 For the public model/MCP handoff, including private credential files, real HTTP,
-revocation and artifact recovery, run the [existing executable test](../packages/harness_operator/tests/test_work_handoff.py):
+revocation and artifact recovery, run the [existing executable test](../packages/harness_api/tests/test_work_handoff.py):
 
 ```sh
-uv run --locked --all-packages pytest -q packages/harness_operator/tests/test_work_handoff.py
+uv run --locked --all-packages pytest -q packages/harness_api/tests/test_work_handoff.py
 ```
 
 Historical procedures and captures remain unchanged at their recorded revisions;
@@ -480,27 +400,15 @@ An admitted launch can still be inspected through replay after worker credential
 revocation. Volume registration, task-user permissions and endpoint/provider
 reachability remain trusted preparation responsibilities.
 
-For a named local session, use the same prepared configuration without issuing
-a launch grant:
-
-```sh
-operator ask --workspace /absolute/path/to/new-workspace --operator Builder \
-  --launch-config /absolute/path/to/new-workspace/launch.json "Launch the prepared report attempt when ready."
-```
-
-Invoke the same launch without an AI session:
-
-```sh
-operator call --workspace /absolute/path/to/new-workspace --operator Builder \
-  --launch-config /absolute/path/to/new-workspace/launch.json \
-  launch_attempt --json '{"attempt_id":"report-1"}'
-```
+For a named local session, add `--launch-config /absolute/path/to/launch.json`
+to the MCP server arguments and call `launch_attempt` with the saved attempt ID.
+Standing registration supplies launch authority for the named session.
 
 Scoped programmatic callers can still use `work.grant_launch(attempt_id,
 operator_id)` and `work.withdraw_launch_grant(grant_id)` with a run bound to that
 exact grant and the shared stdio startup arguments.
 
-`operator ask` and programmatic clients share
+Programmatic clients can use
 `harness_mcp.startup.operator_mcp_arguments(workspace=..., run_id=...,
 launch_grant_id=..., launch_config=...)`. The shipped stdio module accepts those
 same explicit settings. A programmatic owner starts a recorded run with
@@ -553,12 +461,7 @@ later authorized calls inspect rather than dispatch again.
 
 ## Review a saved delivery from its goal
 
-A fresh recorded advisory session can start with the goal ID:
-
-```sh
-operator ask --workspace /absolute/path/to/workspace --trace-file review.jsonl \
-  "For goal 1, what did the worker deliver, and does it meet my request?"
-```
+Start with the goal ID in a named session or attach a recorded advisory run.
 
 The operator can use these owner-visible reads. No launch or worker grant is
 required; every tool requires a recorded run and appends audit history.

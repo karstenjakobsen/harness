@@ -1,14 +1,14 @@
-"""Owner CLI startup selection -> shipped stdio MCP -> public launch operation."""
+"""Recorded launch operations through the shipped stdio server."""
 
 import asyncio
 import json
 from dataclasses import asdict, replace
 
 from launch_support import (
-    capture_ask_startup,
+    call_named,
     invoke_stdio,
-    owner_command,
     prepare_owner,
+    scoped_launch_session,
     stdio_session,
 )
 
@@ -18,9 +18,7 @@ from harness_mcp.startup import operator_mcp_arguments
 pytest_plugins = ("test_nomad",)
 
 
-def test_shipped_stdio_launch_and_live_authority(
-    monkeypatch, tmp_path, cluster, worker_inputs
-):
+def test_shipped_stdio_launch_and_live_authority(tmp_path, cluster, worker_inputs):
     backend, _, posts, _, state = cluster
     selection, runtime = worker_inputs
     owner = tmp_path / "owner 🌱"
@@ -42,7 +40,7 @@ def test_shipped_stdio_launch_and_live_authority(
     )
     config = tmp_path / "launch.json"
     config.write_text(json.dumps({attempt: asdict(preparation)}))
-    goals, run, args = capture_ask_startup(monkeypatch, owner, grant["id"], config)
+    goals, run, args = scoped_launch_session(owner, grant["id"], config)
     result = invoke_stdio(args, attempt, authorized=True)
     assert result["launch"]["outcome"] == "confirmed"
     assert result["launch"]["originating_call"] == {"run_id": run["id"], "sequence": 1}
@@ -139,7 +137,7 @@ def test_recorded_advisory_and_standalone_denial_have_zero_scheduler_requests(
 
 
 def test_shipped_stdio_returns_conflict_and_records_failed_admission(
-    monkeypatch, tmp_path, cluster, worker_inputs
+    tmp_path, cluster, worker_inputs
 ):
     backend, jobs, posts, _, state = cluster
     selection, runtime = worker_inputs
@@ -164,7 +162,7 @@ def test_shipped_stdio_returns_conflict_and_records_failed_admission(
     config.write_text(json.dumps({attempt: asdict(preparation)}))
     backend.start_worker(replace(selection, attempt_id="foreign-worker"), runtime)
     foreign_job = json.dumps(jobs, sort_keys=True)
-    goals, run, args = capture_ask_startup(monkeypatch, owner, grant["id"], config)
+    goals, run, args = scoped_launch_session(owner, grant["id"], config)
 
     async def invoke():
         async with stdio_session(args) as session:
@@ -233,20 +231,9 @@ def test_call_launch_uses_named_stdio_and_trusted_startup_configuration(
     )
     config = tmp_path / "launch.json"
     config.write_text(json.dumps({attempt: asdict(preparation)}))
-    arguments = (
-        "call",
-        "--workspace",
-        str(owner),
-        "--operator",
-        "Builder",
-        "--launch-config",
-        str(config),
-        "launch_attempt",
-        "--json",
-        json.dumps({"attempt_id": attempt}),
-    )
-    launched = owner_command(tmp_path, *arguments)
-    replayed = owner_command(tmp_path, *arguments)
+    args = {"attempt_id": attempt}
+    launched = call_named(owner, "launch_attempt", args, launch_config=config)
+    replayed = call_named(owner, "launch_attempt", args, launch_config=config)
     assert launched["launch"]["outcome"] == "confirmed"
     assert replayed["launch"] == launched["launch"] and replayed["recovered"]
     assert len(posts) == 1

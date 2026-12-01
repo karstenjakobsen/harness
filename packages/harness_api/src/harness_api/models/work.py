@@ -772,7 +772,7 @@ class WorkAPI(WorkspaceDatabase):
                 result = WorkerOptionsResult(
                     status="unavailable",
                     options=None,
-                    message="Worker options are unavailable or invalid for this workspace. Run operator setup to refresh them.",
+                    message="Worker options are unavailable or invalid for this workspace. Check .harness/worker-options.json.",
                 )
             else:
                 result = WorkerOptionsResult(

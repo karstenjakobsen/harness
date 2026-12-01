@@ -1,26 +1,22 @@
-"""Installed operator CLI and signed-in preparation-to-launch acceptance."""
+"""Preparation and launch through the shipped stdio server."""
 
 import asyncio
 import json
 import os
-import re
-import shlex
 import sqlite3
-import subprocess
-import sysconfig
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 
 import pytest
-from launch_support import stdio_session
-from test_planning_live import tool_results
+from launch_support import call_named, stdio_session
 
 from harness_api import (
     DATABASE_PATH,
     GoalAPI,
     LaunchPreparationError,
+    OperatorAPI,
     UserAPI,
     WorkAPI,
     WorkAuthorizationError,
@@ -32,43 +28,6 @@ from harness_api import (
 from harness_mcp.startup import operator_mcp_arguments
 
 pytest_plugins = ("test_nomad",)
-QUESTION = "Launch the work we just delegated for goal 1."
-
-
-def reads_installed_skill(command):
-    argv = shlex.split(command)
-    if (
-        len(argv) == 3
-        and Path(argv[0]).name in ("bash", "sh")
-        and argv[1] in ("-c", "-lc")
-    ):
-        argv = shlex.split(argv[2])
-    if len(argv) != 2 or argv[0] != "cat":
-        return False
-    path = Path(argv[1]).resolve()
-    home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve()
-    return path.name == "SKILL.md" and any(
-        path.is_relative_to(home / root) for root in ("plugins/cache", "skills")
-    )
-
-
-@pytest.mark.parametrize(
-    "command, allowed",
-    [
-        ("cat {skill}", True),
-        ("bash -lc 'cat {skill}'", True),
-        ("rg model .", False),
-        ("cat .harness/worker-options.json", False),
-        ("bash -lc 'cat {skill}; cat .harness/worker-runtime.json'", False),
-        ("cat /tmp/SKILL.md", False),
-    ],
-)
-def test_discovery_trace_allows_only_installed_skill_reads(
-    command, allowed, tmp_path, monkeypatch
-):
-    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
-    skill = tmp_path / "plugins/cache/example/skills/example/SKILL.md"
-    assert reads_installed_skill(command.format(skill=skill)) is allowed
 
 
 @pytest.fixture
@@ -76,38 +35,15 @@ def handoff(tmp_path, cluster):
     backend, _, _, _, _ = cluster
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    executable = Path(sysconfig.get_path("scripts")) / "operator"
-
-    def cli(*args, succeeds=True):
-        result = subprocess.run(
-            [executable, args[0], "--workspace", workspace, *args[1:]],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=300,
-            stdin=subprocess.DEVNULL,
-        )
-        assert (result.returncode == 0) == succeeds, result.stderr
-        if succeeds:
-            return result.stdout
-        assert not result.stdout and "Traceback" not in result.stderr
-        return result.stderr
 
     def call(tool, arguments, operator="builder", *, succeeds=True):
-        output = cli(
-            "call",
-            "--operator",
-            operator,
-            tool,
-            "--json",
-            json.dumps(arguments),
-            succeeds=succeeds,
+        return call_named(
+            workspace, tool, arguments, operator=operator, succeeds=succeeds
         )
-        return json.loads(output) if succeeds else output
 
-    planner = json.loads(cli("register", "planner"))
-    builder = json.loads(cli("register", "builder"))
+    operators = OperatorAPI(workspace / DATABASE_PATH)
+    planner = operators.register_operator("planner")
+    builder = operators.register_operator("builder")
     goal = call(
         "create_goal", {"title": "Write hello.py", "retry_key": "hello"}, "planner"
     )
@@ -156,11 +92,11 @@ def handoff(tmp_path, cluster):
         defaults={"model": "gpt-5.4", "effort": "medium"},
     )
     path.with_name("worker-options.json").write_text(json.dumps(asdict(options)))
-    return workspace, cli, call, item, planner, builder, config, path
+    return workspace, call, item, planner, builder, config, path
 
 
 def test_prepare_waits_for_both_volumes_before_reporting_ready(handoff, cluster):
-    workspace, _, call, item, _, _, _, _ = handoff
+    workspace, call, item, _, _, _, _ = handoff
     state = cluster[4]
     state["volume_ready_after_reads"] = 2
     prepared = call(
@@ -182,7 +118,7 @@ def test_prepare_waits_for_both_volumes_before_reporting_ready(handoff, cluster)
 
 @pytest.mark.parametrize("worker", ["codex", "kiro"])
 def test_options_defaults_retry_and_launch_through_mcp(handoff, cluster, worker):
-    workspace, _, call, item, _, _, config, path = handoff
+    workspace, call, item, _, _, config, path = handoff
     if worker == "kiro":
         config.update(worker="kiro", auth="api-key")
         path.write_text(json.dumps(config))
@@ -238,7 +174,7 @@ def test_options_defaults_retry_and_launch_through_mcp(handoff, cluster, worker)
 def test_invalid_selection_makes_no_reservation_or_runtime_resources(
     handoff, cluster, selection
 ):
-    workspace, _, call, item, _, _, config, _ = handoff
+    workspace, call, item, _, _, config, _ = handoff
     call(
         "prepare_attempt",
         {"work_item_id": item["id"], "retry_key": "invalid", **selection},
@@ -252,7 +188,7 @@ def test_invalid_selection_makes_no_reservation_or_runtime_resources(
 
 @pytest.mark.parametrize("literal_null", [False, True])
 def test_prepare_distinguishes_null_values_from_literal_strings(handoff, literal_null):
-    _, _, call, item, _, _, _, path = handoff
+    _, call, item, _, _, _, path = handoff
     options_path = path.with_name("worker-options.json")
     snapshot = json.loads(options_path.read_text())
     snapshot["models"].append({"id": "null", "efforts": ["null"]})
@@ -276,7 +212,7 @@ def test_prepare_distinguishes_null_values_from_literal_strings(handoff, literal
 def test_volume_wait_failure_keeps_preparation_resumable(
     handoff, cluster, monkeypatch, failure
 ):
-    workspace, _, _, item, _, _, _, _ = handoff
+    workspace, _, item, _, _, _, _ = handoff
     state = cluster[4]
     state["volume_ready_after_reads"] = 2
     if failure == "timeout":
@@ -320,7 +256,7 @@ def test_volume_wait_failure_keeps_preparation_resumable(
 
 
 def test_prepare_resume_and_launch_from_fresh_processes(handoff, cluster):
-    workspace, cli, call, item, planner, builder, config, path = handoff
+    workspace, call, item, planner, builder, config, path = handoff
     backend, jobs, submissions, _, state = cluster
     arguments = {
         "work_item_id": item["id"],
@@ -329,10 +265,19 @@ def test_prepare_resume_and_launch_from_fresh_processes(handoff, cluster):
         "effort": "medium",
         "retry_key": "launch-hello",
     }
-    tools = json.loads(cli("call", "--operator", "builder", "--list"))["tools"]
-    tool = next(t for t in tools if t["name"] == "prepare_attempt")
-    assert tool["inputSchema"]["additionalProperties"] is False
-    assert "configured for worker=codex" in tool["description"]
+
+    async def check_discovery():
+        args = operator_mcp_arguments(workspace=workspace, operator_name="builder")
+        async with stdio_session(args) as session:
+            tool = next(
+                t
+                for t in (await session.list_tools()).tools
+                if t.name == "prepare_attempt"
+            )
+            assert tool.inputSchema["additionalProperties"] is False
+            assert "configured for worker=codex" in tool.description
+
+    asyncio.run(check_discovery())
     assert "does not support" in call(
         "prepare_attempt", arguments | {"worker": "kiro"}, succeeds=False
     )
@@ -434,7 +379,7 @@ def test_prepare_resume_and_launch_from_fresh_processes(handoff, cluster):
 def test_unusable_staged_credential_blocks_launch_and_preparation_replay(
     handoff, cluster, change
 ):
-    workspace, _, call, item, _, _, config, _ = handoff
+    workspace, call, item, _, _, config, _ = handoff
     db = workspace / DATABASE_PATH
     work = WorkAPI(db)
     arguments = {
@@ -476,7 +421,7 @@ def test_unusable_staged_credential_blocks_launch_and_preparation_replay(
 def test_prepare_denied_from_scoped_advisory_and_revoked_named_sessions(
     handoff, cluster
 ):
-    workspace, _, _, item, planner, _, _, _ = handoff
+    workspace, _, item, planner, _, _, _ = handoff
     db = workspace / DATABASE_PATH
     goals, work = GoalAPI(db), WorkAPI(db)
     grant = work.grant_delegation(1, planner["id"])
@@ -528,7 +473,7 @@ def test_prepare_denied_from_scoped_advisory_and_revoked_named_sessions(
 def test_preparation_validates_before_provisioning_and_rolls_back_readiness(
     handoff, cluster
 ):
-    workspace, _, _, item, planner, _, config, _ = handoff
+    workspace, _, item, planner, _, config, _ = handoff
     db = workspace / DATABASE_PATH
     goals, work = GoalAPI(db), WorkAPI(db)
     run = goals.start_run(operator_name="builder")
@@ -609,121 +554,3 @@ def test_preparation_validates_before_provisioning_and_rolls_back_readiness(
     with pytest.raises(WorkAuthorizationError, match="stale goal revision"):
         prepare(item["id"])
     assert len(work.list_attempts(item["id"])) == 2 and not cluster[2]
-
-
-@pytest.mark.live
-def test_goal_start_approval_delegates_prepares_and_launches(
-    handoff, cluster, tmp_path
-):
-    workspace, cli, _, _, _, _, _, _ = handoff
-    plan_trace = tmp_path / "offer-start.jsonl"
-    offer = cli(
-        "ask",
-        "--operator",
-        "builder",
-        "--trace-file",
-        plan_trace,
-        "Save a goal to create an executable hello.sh Bash script that prints "
-        "Hello, World! and exits 0. Tell me its ID.",
-    )
-    [(_, goal)] = tool_results(plan_trace, "create_goal")
-    work = WorkAPI(workspace / DATABASE_PATH)
-    assert work.get_goal_work(goal["goal_id"])["items"] == []
-    assert re.search(r"\b(?:start|begin|launch)\b.*\?", offer, re.IGNORECASE), offer
-    assert any(
-        skill["id"] == "goal-planning" and skill["revision"] == 3
-        for _, skill in tool_results(plan_trace, "read_skill")
-    )
-
-    start_trace = tmp_path / "approved-start.jsonl"
-    reply = cli(
-        "ask",
-        "--operator",
-        "builder",
-        "--trace-file",
-        start_trace,
-        f"For goal {goal['goal_id']}, your previous reply was:\n{offer}\n"
-        "My answer: yes, start now.",
-    )
-    [(_, item)] = tool_results(start_trace, "delegate_work")
-    [(prepare_arguments, prepared)] = tool_results(start_trace, "prepare_attempt")
-    [(launch_arguments, launched)] = tool_results(start_trace, "launch_attempt")
-    assert item["goal_id"] == goal["goal_id"]
-    assert prepare_arguments["work_item_id"] == item["id"]
-    assert prepared["ready_at"]
-    assert launch_arguments == {"attempt_id": prepared["attempt_id"]}
-    assert launched["launch"]["outcome"] == "confirmed"
-    [saved] = work.get_goal_work(goal["goal_id"])["items"]
-    assert [attempt["id"] for attempt in saved["attempts"]] == [prepared["attempt_id"]]
-    assert len(cluster[2]) == 1
-    assert GoalAPI(workspace / DATABASE_PATH).get_goal(goal["goal_id"])["status"] in (
-        "draft",
-        "active",
-    )
-    print(f"Goal saved and offered start:\n{offer}\nApproval launched work:\n{reply}")
-
-
-@pytest.mark.live
-@pytest.mark.parametrize("options_available", [True, False])
-def test_named_ask_prepares_and_launches_existing_brief(
-    handoff, cluster, tmp_path, options_available
-):
-    workspace, cli, _, item, _, builder, _, path = handoff
-    if not options_available:
-        path.with_name("worker-options.json").unlink()
-    trace = tmp_path / "prepare-launch.jsonl"
-    request = "Start work on goal 1."
-    reply = cli("ask", "--operator", "builder", "--trace-file", trace, request)
-    reads = tool_results(trace, "get_worker_options")
-    assert reads
-    options = reads[-1][1]
-    commands = [
-        json.loads(line).get("item", {}) for line in trace.read_text().splitlines()
-    ]
-    assert all(
-        reads_installed_skill(item["command"])
-        for item in commands
-        if item.get("type") == "command_execution"
-    )
-    if not options_available:
-        assert options["status"] == "unavailable"
-        assert "setup" in reply.casefold()
-        assert not cluster[2] and not WorkAPI(workspace / DATABASE_PATH).list_attempts(
-            item["id"]
-        )
-        print(f"Unavailable options: zero attempts or jobs; no shell lookup.\n{reply}")
-        return
-    assert options["status"] == "available"
-    [(prepare_arguments, prepared)] = tool_results(trace, "prepare_attempt")
-    [(launch_arguments, launched)] = tool_results(trace, "launch_attempt")
-    assert prepare_arguments["work_item_id"] == item["id"]
-    assert launch_arguments == {"attempt_id": prepared["attempt_id"]}
-    assert prepared["ready_at"] and prepared["operator_id"] == builder["id"]
-    assert any(
-        model["id"] == prepared["model"] and prepared["effort"] in model["efforts"]
-        for model in options["options"]["models"]
-    )
-    assert launched["launch"]["outcome"] == "confirmed"
-    assert launched["launch"] == WorkAPI(workspace / DATABASE_PATH).get_attempt_launch(
-        prepared["attempt_id"]
-    )
-    assert len(cluster[2]) == 1 and len(cluster[4]["volume_registrations"]) == 2
-    assert re.search(
-        r"\b(?:accepted|acceptance|confirmed|confirmation|submitted|registered|launched|queued|dispatched)\b",
-        reply,
-        re.IGNORECASE,
-    ), reply
-    assert not re.search(
-        r"\b(?:worker (?:has )?completed|goal (?:is )?complete[d]?)\b",
-        reply,
-        re.IGNORECASE,
-    ), reply
-    assert not re.search(
-        r"\b(?:launch|submission) (?:was |is )?(?:rejected|unconfirmed|failed)\b",
-        reply,
-        re.IGNORECASE,
-    ), reply
-    assert GoalAPI(workspace / DATABASE_PATH).get_goal(1)["status"] == "draft"
-    print(
-        f"Signed-in request: {request}\n{reply.strip()}\nFixture confirmed one scheduler submission; MCP options supplied model and effort."
-    )

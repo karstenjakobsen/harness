@@ -15,7 +15,7 @@ checkout untouched. Use a disposable checkout for lifecycle acceptance. Before s
 run `infra/nomad/cluster.sh assert-down` and check that ports 14646–14651 are free.
 If either prerequisite fails, report it and leave the existing cluster running;
 do not invoke teardown to make preflight pass. Also check port 14652 when
-acceptance runs `operator setup`. Only after successful preflight
+acceptance starts the local image registry. Only after successful preflight
 may an evidence run start its own cluster and register cleanup for its resources,
 including partial startup. After teardown, require `assert-down` again.
 
@@ -44,13 +44,11 @@ After a server-only or partial startup, `make nomad-down` still attempts Compose
 cleanup if the systemd user session is unavailable. It returns a nonzero status
 and reports when client cleanup could not be verified.
 
-`operator setup` starts or reuses the cluster for the Harness checkout used for
-installation. If a different checkout owns the reserved ports, use that
-checkout's installed CLI. Setup also starts the checkout's worker image registry
-on loopback port 14652. It publishes digest-pinned images there and verifies that
-the local Docker Engine can pull them. `make nomad-down` also removes that registry's
-data volume. Workspace worker MCP services have their own lifecycle.
-See [worker runtime setup](worker-handoff.md#set-up-a-local-worker-runtime).
+For a local registry, run `infra/nomad/cluster.sh registry` to listen on
+loopback port 14652. Push the worker image there and use its digest-pinned
+reference when configuring the runtime. `make nomad-down` also removes the
+registry volume. The worker MCP process has its own lifecycle.
+[Worker runtime setup](worker-handoff.md#set-up-a-local-worker-runtime)
 
 In Python, construct `NomadBackend(address)` with an already-running cluster.
 `start(run_id, WorkloadSpec(image, argv))` accepts an image pinned by digest
