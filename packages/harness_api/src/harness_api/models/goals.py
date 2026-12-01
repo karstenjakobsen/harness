@@ -1,13 +1,13 @@
 import json
 import sqlite3
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
 from types import EllipsisType
-from typing import Literal, TypedDict, Unpack, cast, get_args, overload
+from typing import Any, Literal, TypedDict, Unpack, cast, get_args, overload
 
 from ..database import (
     ADMIN_USER_ID,
@@ -29,6 +29,7 @@ from .activity import (
     DefinitionAction,
     DefinitionGrant,
     GoalResultReference,
+    GraphReadReference,
     HarnessTool,
     HistoryReadReference,
     ObservationReadReference,
@@ -46,6 +47,7 @@ from .activity import (
     work_read_reference,
 )
 from .evidence import (
+    ArtifactReview,
     DateAssessment,
     Evidence,
     EvidenceSource,
@@ -876,7 +878,8 @@ class GoalAPI(WorkspaceDatabase):
         ):
             raise GoalValidationError("Worker options calls cannot have targets.")
         if target_attempt_id is not None and (
-            tool not in ("launch_attempt", "inspect_attempt_execution")
+            tool
+            not in ("launch_attempt", "inspect_attempt_execution", "list_worker_calls")
             or not isinstance(target_attempt_id, str)
         ):
             raise GoalValidationError("Only attempt tools can request an attempt ID.")
@@ -888,9 +891,9 @@ class GoalAPI(WorkspaceDatabase):
                 )
         if target_artifact_id is not None:
             _validate_positive_integer(target_artifact_id, "Target artifact ID")
-            if tool != "read_work_artifact":
+            if tool not in ("read_work_artifact", "record_artifact_review"):
                 raise GoalValidationError(
-                    "Only read_work_artifact can request an artifact ID."
+                    "Only artifact tools can request an artifact ID."
                 )
         if target_goal_id is not None:
             if tool in ("list_skills", "read_skill"):
@@ -964,7 +967,7 @@ class GoalAPI(WorkspaceDatabase):
         outcome: Literal["returned", "denied", "failed"],
         *,
         returned_goals: list[GoalResultReference] | None = None,
-        history_result: GoalActivity | OperatorRun | None = None,
+        history_result: GoalActivity | OperatorRun | Mapping[str, Any] | None = None,
         returned_skills: list[SkillReference] | None = None,
         returned_work_item_id: int | None = None,
         returned_launch: dict | None = None,
@@ -995,6 +998,8 @@ class GoalAPI(WorkspaceDatabase):
                     "revision_kind",
                     "committed_event_id",
                     "retrieved_event_id",
+                    "committed_observation_id",
+                    "retrieved_observation_id",
                     "work_item_id",
                     "launch_attempt_id",
                     "work_read_result",
@@ -1022,6 +1027,7 @@ class GoalAPI(WorkspaceDatabase):
                         "inspect_attempt_execution",
                         "read_work_artifact",
                         "get_worker_options",
+                        "list_worker_calls",
                     )
                     or saved is None
                     or json.loads(saved[0]) != reference
@@ -1150,10 +1156,25 @@ class GoalAPI(WorkspaceDatabase):
     def _history_read_reference(
         connection: sqlite3.Connection,
         attempt: sqlite3.Row,
-        history: GoalActivity | OperatorRun,
+        history: GoalActivity | OperatorRun | Mapping[str, Any],
     ) -> HistoryReadReference:
         reference: HistoryReadReference
         calls: Iterable[CallReference]
+        if (
+            "nodes" in history
+            and attempt["tool"] == "get_goal_graph"
+            and attempt["target_goal_id"] == history["goal_id"]
+            and connection.execute(
+                "SELECT 1 FROM goals WHERE id = ? AND owner_user_id = ?",
+                (history["goal_id"], ADMIN_USER_ID),
+            ).fetchone()
+        ):
+            node_ids = [node["id"] for node in history["nodes"]]
+            if f"call:{attempt['run_id']}:{attempt['sequence']}" in node_ids:
+                raise GoalValidationError(
+                    "A history result cannot include its own call."
+                )
+            return GraphReadReference(goal_id=history["goal_id"], node_ids=node_ids)
         if (
             "goal_id" not in history
             and attempt["tool"] == "get_run"
@@ -1198,6 +1219,12 @@ class GoalAPI(WorkspaceDatabase):
             "read_skill",
             "get_goal_activity",
             "get_run",
+            "get_goal_graph",
+            "get_goal_work",
+            "inspect_attempt_execution",
+            "read_work_artifact",
+            "get_worker_options",
+            "list_worker_calls",
         ):
             raise GoalValidationError("The result type must match the tool call.")
         if attempt["tool"] == "complete_goal":
@@ -1212,6 +1239,23 @@ class GoalAPI(WorkspaceDatabase):
             ):
                 raise GoalValidationError(
                     "The completion result must reference the call's saved decision."
+                )
+        elif attempt["tool"] == "record_artifact_review":
+            observation_id = (
+                attempt["committed_observation_id"]
+                or attempt["retrieved_observation_id"]
+            )
+            if observation_id is None or goals != [
+                GoalResultReference(
+                    goal_id=attempt["target_goal_id"],
+                    revision=attempt["target_revision"],
+                    status=None,
+                    observation_ids=[observation_id],
+                    decision=None,
+                )
+            ]:
+                raise GoalValidationError(
+                    "The review result must reference the call's saved observation."
                 )
         elif attempt["tool"] in ("create_goal", "create_subgoal", "revise_goal"):
             reference = revision_reference(attempt)
@@ -1733,6 +1777,142 @@ class GoalAPI(WorkspaceDatabase):
                 )
             return report
 
+    def record_artifact_review(
+        self,
+        goal_id: int,
+        expected_revision: int,
+        artifact_id: int,
+        assessment: str,
+        *,
+        call: CallReference,
+    ) -> Evidence:
+        """Record an operator's assessment of the immutable bytes it was shown."""
+        _validate_positive_integer(goal_id, "Goal ID")
+        _validate_positive_integer(expected_revision, "Revision")
+        _validate_positive_integer(artifact_id, "Artifact ID")
+        assessment = _require_text(assessment, "Assessment").strip()
+        if not assessment:
+            raise GoalValidationError("Assessment must contain text.")
+        with self._write() as connection:
+            invocation = self._open_tool_call(connection, call)
+            reviewer = invocation["standing_operator_id"]
+            if not active_registration(connection, reviewer, ADMIN_USER_ID):
+                raise GoalValidationError(
+                    "An active named operator is required to record a review."
+                )
+            if (
+                invocation["run_outcome"] != "unfinished"
+                or invocation["tool"] != "record_artifact_review"
+                or invocation["target_goal_id"] != goal_id
+                or invocation["target_revision"] != expected_revision
+                or invocation["target_artifact_id"] != artifact_id
+                or invocation["committed_observation_id"] is not None
+                or invocation["retrieved_observation_id"] is not None
+            ):
+                raise GoalValidationError(
+                    "The tool call does not match this artifact review."
+                )
+            goal = self._get_goal(connection, goal_id)
+            if expected_revision != goal["revision"]:
+                raise GoalValidationError(
+                    f"Stale revision. Current revision is {goal['revision']}."
+                )
+            if goal["duration"] != "one_time":
+                raise GoalValidationError("Artifact reviews require a one-time goal.")
+            artifact = connection.execute(
+                """
+                SELECT artifact.sha256, artifact.grant_id, attempt.attempt_key
+                FROM work_artifacts AS artifact
+                JOIN work_attempts AS attempt ON attempt.id = artifact.attempt_id
+                JOIN work_items AS item ON item.id = artifact.work_item_id
+                WHERE artifact.id = ? AND item.owner_user_id = ? AND item.goal_id = ?
+                  AND item.goal_revision = ?
+                """,
+                (artifact_id, ADMIN_USER_ID, goal_id, expected_revision),
+            ).fetchone()
+            if artifact is None:
+                raise GoalValidationError(
+                    "The artifact must belong to this goal and revision."
+                )
+            read = connection.execute(
+                """
+                SELECT read.run_id, read.sequence FROM run_call_work_reads AS read
+                JOIN run_calls AS content USING (run_id, sequence)
+                JOIN operator_runs AS run ON run.id = read.run_id
+                WHERE run.owner_user_id = :owner AND run.standing_operator_id = :reviewer
+                  AND (read.run_id != :run_id OR read.sequence < :sequence)
+                  AND content.tool = 'read_work_artifact' AND content.outcome = 'returned'
+                  AND content.resolved_artifact_id = :artifact AND read.goal_id = :goal
+                  AND json_extract(read.result, '$.content_status') = 'available'
+                  AND json_extract(read.result, '$.artifact.sha256') = :sha256
+                ORDER BY read.run_id DESC, read.sequence DESC LIMIT 1
+                """,
+                dict(
+                    call,
+                    owner=ADMIN_USER_ID,
+                    reviewer=reviewer,
+                    artifact=artifact_id,
+                    goal=goal_id,
+                    sha256=artifact["sha256"],
+                ),
+            ).fetchone()
+            if read is None:
+                raise GoalValidationError(
+                    "Read the saved artifact contents with this named operator before recording a review."
+                )
+            existing = connection.execute(
+                """
+                SELECT * FROM goal_events WHERE goal_id = ? AND revision = ? AND kind = 'observation'
+                  AND json_extract(payload, '$.evidence_kind') = 'artifact_review'
+                  AND json_extract(payload, '$.artifact_review.artifact_id') = ?
+                  AND json_extract(payload, '$.artifact_review.reviewer_operator_id') = ?
+                  AND json_extract(payload, '$.evidence') = ?
+                """,
+                (goal_id, expected_revision, artifact_id, reviewer, assessment),
+            ).fetchone()
+            if existing is not None:
+                observation = evidence_record(existing)
+            else:
+                if goal["status"] in ("completed", "revoked"):
+                    raise GoalValidationError(
+                        "A completed or revoked goal cannot receive a new artifact review."
+                    )
+                observation = add_evidence(
+                    connection,
+                    goal_id,
+                    expected_revision,
+                    None,
+                    EvidenceStatement(
+                        evidence_kind="artifact_review",
+                        evidence=assessment,
+                        artifact_review=ArtifactReview(
+                            artifact_id=artifact_id,
+                            sha256=artifact["sha256"],
+                            attempt_id=artifact["attempt_key"],
+                            worker_grant_id=artifact["grant_id"],
+                            reviewer_operator_id=reviewer,
+                            content_read=CallReference(
+                                run_id=read["run_id"], sequence=read["sequence"]
+                            ),
+                        ),
+                    ),
+                )
+            connection.execute(
+                """
+                UPDATE run_calls SET committed_observation_id = :committed,
+                    retrieved_observation_id = :retrieved
+                WHERE run_id = :run_id AND sequence = :sequence
+                """,
+                dict(
+                    call,
+                    committed=observation["evidence_id"] if existing is None else None,
+                    retrieved=observation["evidence_id"]
+                    if existing is not None
+                    else None,
+                ),
+            )
+            return observation
+
     def get_goal_progress(
         self, goal_id: int, revision: int | None = None
     ) -> GoalProgress:
@@ -1978,16 +2158,24 @@ class GoalAPI(WorkspaceDatabase):
             if goal["status"] == "revoked":
                 raise GoalValidationError("A revoked goal cannot be completed.")
             if citations:
-                valid = connection.execute(
+                cited = connection.execute(
                     """
-                    SELECT count(*) FROM goal_events WHERE goal_id = ? AND kind = 'observation'
+                    SELECT revision, json_extract(payload, '$.evidence_kind') AS source
+                    FROM goal_events WHERE goal_id = ? AND kind = 'observation'
                     AND id IN (SELECT value FROM json_each(?))
                 """,
                     (goal_id, json.dumps(citations)),
-                ).fetchone()[0]
-                if valid != len(citations):
+                ).fetchall()
+                if len(cited) != len(citations):
                     raise GoalValidationError(
                         "Every cited evidence ID must belong to this goal."
+                    )
+                if any(
+                    row["source"] == "artifact_review" and row["revision"] != revision
+                    for row in cited
+                ):
+                    raise GoalValidationError(
+                        "Cited artifact reviews must match the completion revision."
                     )
             statement_id = None
             if statement is not None:
@@ -2061,7 +2249,8 @@ class GoalAPI(WorkspaceDatabase):
                 (goal_id,),
             )
 
-    def _get_goal(self, connection: sqlite3.Connection, goal_id: int) -> Goal:
+    @staticmethod
+    def _get_goal(connection: sqlite3.Connection, goal_id: int) -> Goal:
         _validate_positive_integer(goal_id, "Goal ID")
         row = connection.execute(
             SELECT_GOALS + " AND goal.id = :id",
@@ -2069,11 +2258,12 @@ class GoalAPI(WorkspaceDatabase):
         ).fetchone()
         if row is None:
             raise GoalNotFoundError(goal_id)
-        return self._goal(row)
+        return GoalAPI._goal(row)
 
-    def _goal(self, row: sqlite3.Row) -> Goal:
+    @staticmethod
+    def _goal(row: sqlite3.Row) -> Goal:
         return Goal(
-            **self._summary(row),
+            **GoalAPI._summary(row),
             **_definition(row),
             parent_goal_id=row["parent_goal_id"],
             completion=_completion(row),

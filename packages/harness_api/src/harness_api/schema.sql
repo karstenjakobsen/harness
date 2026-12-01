@@ -173,14 +173,14 @@ CREATE TABLE run_calls (
     sequence INTEGER NOT NULL CHECK (sequence > 0),
     tool TEXT NOT NULL CHECK (tool IN (
         'list_goals', 'get_goal_tree', 'get_goal_progress', 'complete_goal', 'create_goal', 'create_subgoal', 'revise_goal',
-        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'prepare_attempt', 'launch_attempt', 'get_goal_work', 'inspect_attempt_execution', 'read_work_artifact', 'get_worker_options'
+        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'prepare_attempt', 'launch_attempt', 'get_goal_work', 'inspect_attempt_execution', 'read_work_artifact', 'get_worker_options', 'record_artifact_review', 'list_worker_calls', 'get_goal_graph'
     )),
     -- Requested IDs can be invalid or belong to a different owner.
     target_work_item_id INTEGER CHECK (target_work_item_id IS NULL OR (target_work_item_id > 0 AND tool = 'prepare_attempt')),
-    target_artifact_id INTEGER CHECK (target_artifact_id IS NULL OR (target_artifact_id > 0 AND tool = 'read_work_artifact')),
+    target_artifact_id INTEGER CHECK (target_artifact_id IS NULL OR (target_artifact_id > 0 AND tool IN ('read_work_artifact', 'record_artifact_review'))),
     resolved_artifact_id INTEGER REFERENCES work_artifacts(id),
     resolved_attempt_id INTEGER REFERENCES work_attempts(id),
-    target_attempt_id TEXT CHECK (target_attempt_id IS NULL OR tool IN ('launch_attempt','inspect_attempt_execution')),
+    target_attempt_id TEXT CHECK (target_attempt_id IS NULL OR tool IN ('launch_attempt', 'inspect_attempt_execution', 'list_worker_calls')),
     target_goal_id INTEGER CHECK (target_goal_id > 0),
     target_skill_id TEXT CHECK (target_skill_id IS NULL OR tool = 'read_skill'),
     target_revision INTEGER CHECK (target_revision > 0),
@@ -193,17 +193,26 @@ CREATE TABLE run_calls (
         CHECK (outcome IN ('unfinished', 'returned', 'denied', 'failed')),
     committed_event_id INTEGER UNIQUE,
     retrieved_event_id INTEGER,
+    committed_observation_id INTEGER UNIQUE,
+    retrieved_observation_id INTEGER,
     resolved_goal_id INTEGER REFERENCES goals(id)
         CHECK (resolved_goal_id IS NULL OR resolved_goal_id IS target_goal_id),
     returned_history TEXT CHECK (json_type(returned_history) = 'object'),
     CHECK ((outcome = 'unfinished') = (finished_at IS NULL)),
     CHECK ((returned_history IS NOT NULL) =
-        (outcome = 'returned' AND tool IN ('get_goal_activity', 'get_run'))),
+        (outcome = 'returned' AND tool IN ('get_goal_activity', 'get_run', 'get_goal_graph'))),
     CHECK ((committed_event_id IS NOT NULL) + (retrieved_event_id IS NOT NULL) <= 1),
     CHECK ((committed_event_id IS NULL AND retrieved_event_id IS NULL) OR
         (tool = 'complete_goal' AND target_goal_id IS NOT NULL)),
+    CHECK ((committed_observation_id IS NOT NULL) + (retrieved_observation_id IS NOT NULL) <= 1),
+    CHECK ((committed_observation_id IS NULL AND retrieved_observation_id IS NULL) OR
+        (tool = 'record_artifact_review' AND target_goal_id IS NOT NULL AND target_revision IS NOT NULL)),
     FOREIGN KEY (target_goal_id, committed_event_id) REFERENCES goal_events(goal_id, decision_id),
     FOREIGN KEY (target_goal_id, retrieved_event_id) REFERENCES goal_events(goal_id, decision_id),
+    FOREIGN KEY (target_goal_id, committed_observation_id) REFERENCES goal_events(goal_id, evidence_id),
+    FOREIGN KEY (target_goal_id, retrieved_observation_id) REFERENCES goal_events(goal_id, evidence_id),
+    FOREIGN KEY (target_revision, committed_observation_id) REFERENCES goal_events(revision, evidence_id),
+    FOREIGN KEY (target_revision, retrieved_observation_id) REFERENCES goal_events(revision, evidence_id),
     PRIMARY KEY (run_id, sequence)
 ) STRICT, WITHOUT ROWID;
 

@@ -72,27 +72,16 @@ For manually prepared attempts, use `--launch-config PATH` at startup.
 
 ## Saved goals and evidence
 
-For an approved start, use `get_worker_options` to discover the configured worker,
-models, per-model effort levels and workspace defaults through MCP. Its `status`
-is `available` with an `options` snapshot, or `unavailable` with a setup recovery
-message. A recorded advisory session can read this metadata but cannot prepare
-or launch. Workspace-only standalone stdio retains its three goal reads.
-
-Call `prepare_attempt` with the work item ID and a retry key; omit selection
-fields to use defaults. Supply model and effort together for an explicit override.
-The returned preparation includes the resolved worker/model/effort. Invalid new
-selections reserve nothing. An interrupted retry retains its original selection
-even after workspace preferences change. The catalog establishes image/CLI
-support, not provider account entitlement or successful execution.
-
-The worker-options audit extends the unversioned schema. Start a fresh workspace
-when upgrading from the preceding schema; existing databases are not migrated or
-reset. Current-schema runtime files missing only the options snapshot can be
-refreshed with `operator setup` without resetting their database.
+For worker options, preparation and launch, see the
+[worker workflow](worker-handoff.md#prepare-and-launch-through-a-named-operator).
 
 Goals have stable IDs, current status and numbered definition revisions. Use
 `get_goal_tree` for requirements, descendants and decisions, `get_goal_progress`
-for assessments, and `get_goal_activity` and `get_run` to inspect history.
+for assessments, and `get_goal_activity` and `get_run` to inspect history. Use
+`get_goal_graph` when you need everything linked to a goal at once. It returns
+child goals to depth 3, work, attempts, launches, saved execution observations,
+artifacts, evidence, decisions, worker calls, and every call in linked runs. See
+[goal graph](http-api.md#goal-graph).
 
 ```sh
 operator call --operator planner create_goal \
@@ -122,6 +111,28 @@ Completion requires a separate decision against the current revision, with exact
 citations and a rationale when an operator decides. A receipt can prompt a question
 without proving membership. See [terminology](../TERMINOLOGY.md#identity-and-attribution).
 
+### Review a worker delivery and decide
+
+For a one-time goal, a named operator can start with `get_goal_tree` and
+`get_goal_work` to find the current criteria and exact artifact. After
+`read_work_artifact` returns the contents, `record_artifact_review` can save a
+free-form assessment, including any criteria the delivery missed. Harness records
+the worker's submitter attribution and the named operator's reviewer attribution.
+The review contributes no owner-confirmed events and leaves goal status unchanged.
+
+A successful read earlier in the same run qualifies. A returned read from
+another run under the same numeric registration also qualifies, even if the
+other run started later. Separate `operator call` invocations work. An identical
+review retry returns the original observation ID even after completion, subject
+to the same registration, revision and artifact checks. A completed or revoked goal rejects
+new assessments.
+
+When the operator judges the evidence sufficient and is asked to close the goal,
+it calls `complete_goal` with the current revision, the review's `evidence_id`
+in `evidence_ids`, and its rationale. A cited artifact review must match that
+revision. `get_goal_activity` and `get_run` retain the review and decision trail.
+See [worker handoff](worker-handoff.md#review-a-saved-delivery-from-its-goal).
+
 ### Plan with versioned skills
 
 Before each `operator ask` session and standalone named stdio connection, Harness imports the committed `skills/` tree
@@ -137,17 +148,11 @@ Recorded sessions can use `list_skills()` to discover guidance and
 `read_skill(id, revision)` to retrieve it. The operator chooses which revisions
 to read and which subgoals to propose. An advisory plan stays in the reply.
 
-Discovery reflects the last successful import into this workspace. Removing a
-skill removes it from discovery. The saved revision retains its original files,
-directory path, Git commit SHA and SHA-256 content hash. The hash covers the
-manifest’s UTF-8 byte length as eight big-endian bytes, then the manifest and
-Markdown bytes in order. An unrelated commit or folder move preserves the
-original provenance. Changing either file under an existing ID and revision
-rejects the entire import before the run starts. Bump the manifest revision to
-publish changed content. Historical HTTP reads use SQLite even when the source
-checkout is unavailable. The public skill queries raise `SkillValidationError`
-for a malformed ID or revision (HTTP 422) and `SkillNotFoundError` for a valid
-key absent from the owner’s catalog history (HTTP 404). [Seed catalog](../skills)
+Discovery reflects the last successful import. Removed skills leave discovery,
+but their saved revisions and provenance remain readable. Changing either file
+under an existing ID and revision rejects the import; bump the revision to publish
+changes. Historical reads use SQLite. Invalid keys return HTTP 422 and absent
+saved revisions return 404. [Seed catalog](../skills)
 
 
 ### Connect Kiro over local stdio

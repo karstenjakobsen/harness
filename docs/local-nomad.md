@@ -89,38 +89,7 @@ The trusted caller assigns one cluster and job ID per attempt and reuses both
 after a timeout or lost reply. See the [complete contract](worker-handoff.md#submit-a-prepared-worker-job)
 for fingerprints, resource preparation and retention limits.
 
-Slice 19a explicitly supports worker acceptance on the existing local cluster:
-
-```sh
-HARNESS_NOMAD_ADDR=http://127.0.0.1:14646 docs/phase3/SLICE19a_EVIDENCE.sh
-```
-
-This entry point uses locked setup, checks server/local Docker-client readiness,
-builds the deterministic fixture and selects exactly the two worker cases. It
-sets `HARNESS_SLICE19_EXISTING_CLUSTER=1` and requires **2 passed, zero skips**,
-including successful cleanup. Each case registers fresh, individually identified
-host volumes and uses its own job, attempt and directories. Cleanup validates
-ownership before deleting only those resources, including partial setup. It
-reports exact remaining identities if cleanup cannot finish. The entry point
-checks readiness afterward and leaves the cluster and other workloads running.
-It invokes no cluster startup, shutdown, free-port checks or disconnect tests.
-The built fixture image remains available as a build artifact.
-
-Slice 18 cold startup and teardown remain pending until an intentional downtime
-window and do not block Slice 20. Existing-cluster worker acceptance proves no
-cluster lifecycle transition or authenticated worker MCP/model handoff.
-
 Both registration paths share create-only registration and recovery. Generic
 `start(run_id, spec)` retains its previous hashed handles and fingerprint format.
 Before stopping a job, the backend requires recognized Harness bookkeeping
 consistent with that ID; a valid name alone does not establish ownership.
-
-The `nomad` package tests include a deterministic fixture image that exercises
-worker submission, volume mounts, concurrent starts and stop with zero model or
-MCP sessions. The separate cold-start path remains available: run
-`docs/phase3/SLICE19_EVIDENCE.sh` from a disposable checkout after
-ordinary setup, with `HARNESS_SLICE19_DISPOSABLE=1`. The script builds the fixture,
-checks `assert-down` and reserved ports before startup, and enables teardown only
-for its own attempted startup. It reports relocated-cluster acceptance separately
-from fixture-worker submission. An existing developer cluster remains running;
-a failed preflight never triggers teardown.

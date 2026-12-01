@@ -63,6 +63,39 @@ def read_call(goals, tool, **targets):
     return goals.start_tool_call(run["id"], tool, **targets)
 
 
+def test_worker_call_review_hides_attempts_for_a_deleted_goal(workspace):
+    _, goals, work, item, direct, _ = workspace
+    goal_id = item["goal_id"]
+    named = goals.start_run(operator_name="Builder")
+    delegation = goals.start_tool_call(
+        named["id"],
+        "delegate_work",
+        target_goal_id=goal_id,
+        target_revision=1,
+    )
+    delegated_item = work.delegate_work(
+        goal_id,
+        1,
+        BRIEF,
+        {"source_path": None, "base_sha": None},
+        "delegate-brief",
+        call=delegation,
+    )
+    delegated = work.create_attempt("delegated", delegated_item["id"])
+    work.grant_attempt(delegated["id"], "delegated-credential")
+    work.get_work_brief(delegated["id"], "delegated-credential")
+    assert work.review_worker_calls(delegated["id"])["calls"]
+
+    goals.delete_goal(goal_id)
+    for attempt in (direct, delegated):
+        attempt_id = attempt["id"]
+        call = read_call(goals, "list_worker_calls", target_attempt_id=attempt_id)
+        with pytest.raises(WorkNotFoundError):
+            work.review_worker_calls(attempt_id, call=call)
+        assert goals.get_run(call["run_id"])["calls"][0]["work_read"] is None
+    assert work.list_worker_calls(delegated["id"])[0]["tool"] == "get_work_brief"
+
+
 def test_discovery_and_exact_content_survive_revision_cleanup_and_revocation(
     delivered, tmp_path
 ):

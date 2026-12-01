@@ -34,6 +34,7 @@ from .activity import (
     work_read_reference,
 )
 from .goals import Goal, GoalAPI
+from .graph import GoalGraph, goal_graph
 from .launch import (
     AttemptLaunch,
     AttemptPreparation,
@@ -190,17 +191,25 @@ class WorkBrief(TypedDict):
     goal: Goal
 
 
-class WorkerCall(TypedDict):
-    id: int
-    attempt_id: str
-    grant_id: int | None
+class WorkerCallSummary(TypedDict):
     tool: str
     outcome: Literal["returned", "denied", "failed"]
     started_at: str
     finished_at: str
-    arguments: dict
     artifact_id: int | None
+
+
+class WorkerCall(WorkerCallSummary):
+    id: int
+    attempt_id: str
+    grant_id: int | None
+    arguments: dict
     error: str | None
+
+
+class WorkerCallHistory(TypedDict):
+    attempt_id: str
+    calls: list[WorkerCallSummary]
 
 
 class WorkAttemptDetails(TypedDict):
@@ -442,6 +451,8 @@ class WorkAPI(WorkspaceDatabase):
             "inspect_attempt_execution": "target_attempt_id",
             "read_work_artifact": "target_artifact_id",
             "get_worker_options": None,
+            "list_worker_calls": "target_attempt_id",
+            "get_goal_graph": "target_goal_id",
         }[tool]
         if (
             context["run_outcome"] != "unfinished"
@@ -481,73 +492,99 @@ class WorkAPI(WorkspaceDatabase):
         """Discover immutable briefs and exact attempt/artifact identities, without scheduler I/O."""
         with self._review_transaction(call) as db:
             self._review_call(db, call, "get_goal_work", goal_id)
-            self._owner_goal(db, goal_id)
-            revision = db.execute(
-                "SELECT max(revision) FROM goal_revisions WHERE goal_id = ?", (goal_id,)
-            ).fetchone()[0]
-            items = []
-            for row in db.execute(
-                "SELECT id FROM work_items WHERE goal_id = ? AND owner_user_id = ? ORDER BY id",
-                (goal_id, ADMIN_USER_ID),
-            ):
-                item = self._item(db, row["id"])
-                attempts = []
-                for attempt in db.execute(
-                    "SELECT attempt_key FROM work_attempts WHERE work_item_id = ? ORDER BY created_at,id",
-                    (item["id"],),
-                ):
-                    record = self._attempt(db, attempt["attempt_key"])
-                    row_id = self._attempt_row_id(db, record["id"])
-                    preparation = self._preparation(db, row_id)
-                    launch = (
-                        self._launch_record(db, record["id"])
-                        if preparation is not None
-                        else None
-                    )
-                    attempts.append(
-                        WorkReviewAttempt(
-                            id=record["id"],
-                            work_item_id=item["id"],
-                            created_at=record["created_at"],
-                            artifact=self._artifact(db, record["artifact_id"])
-                            if record["artifact_id"] is not None
-                            else None,
-                            **(
-                                {
-                                    "preparation": self._preparation_result(
-                                        preparation, record
-                                    )
-                                }
-                                if preparation is not None
-                                else {}
-                            ),
-                            **(
-                                {"launch": launch}
-                                if preparation is not None and launch is not None
-                                else {}
-                            ),
-                        )
-                    )
-                items.append(
-                    WorkReviewItem(
-                        id=item["id"],
-                        goal_id=item["goal_id"],
-                        goal_revision=item["goal_revision"],
-                        operator_id=item["operator_id"],
-                        brief=item["brief"],
-                        skills=item["skills"],
-                        created_at=item["created_at"],
-                        source_path=item["source_path"],
-                        base_sha=item["base_sha"],
-                        attempts=attempts,
-                    )
-                )
-                if "committing_call" in item:
-                    items[-1]["committing_call"] = item["committing_call"]
-                    items[-1]["delegation_grant_id"] = item["delegation_grant_id"]
-            result = GoalWork(goal_id=goal_id, current_revision=revision, items=items)
+            result = self._goal_work(db, goal_id)
             self._save_review(db, call, goal_id, result)
             return result
+
+    def get_goal_graph(
+        self, goal_id: int, *, call: CallReference | None = None
+    ) -> GoalGraph:
+        """Read a goal, its descendants to depth 3 and every linked record in one snapshot.
+
+        Lives here because it needs both work and goal readers; WorkAPI already
+        depends on GoalAPI. The audit reference is saved when the call finishes.
+        """
+        with self._connection("ro") as db:
+            db.execute("BEGIN")
+            self._review_call(db, call, "get_goal_graph", goal_id)
+            return goal_graph(
+                db,
+                goal_id,
+                goal_work=lambda child: self._goal_work(
+                    db, child, include_unprepared_launches=True
+                ),
+                worker_calls=lambda attempt: self._worker_call_summaries(db, attempt),
+                exclude_call=call,
+            )
+
+    def _goal_work(
+        self,
+        db: sqlite3.Connection,
+        goal_id: int,
+        *,
+        include_unprepared_launches: bool = False,
+    ) -> GoalWork:
+        self._owner_goal(db, goal_id)
+        revision = db.execute(
+            "SELECT max(revision) FROM goal_revisions WHERE goal_id = ?", (goal_id,)
+        ).fetchone()[0]
+        items = []
+        for row in db.execute(
+            "SELECT id FROM work_items WHERE goal_id = ? AND owner_user_id = ? ORDER BY id",
+            (goal_id, ADMIN_USER_ID),
+        ):
+            item = self._item(db, row["id"])
+            attempts = []
+            for attempt in db.execute(
+                "SELECT attempt_key FROM work_attempts WHERE work_item_id = ? ORDER BY created_at,id",
+                (item["id"],),
+            ):
+                record = self._attempt(db, attempt["attempt_key"])
+                row_id = self._attempt_row_id(db, record["id"])
+                preparation = self._preparation(db, row_id)
+                launch = (
+                    self._launch_record(db, record["id"])
+                    if preparation is not None or include_unprepared_launches
+                    else None
+                )
+                attempts.append(
+                    WorkReviewAttempt(
+                        id=record["id"],
+                        work_item_id=item["id"],
+                        created_at=record["created_at"],
+                        artifact=self._artifact(db, record["artifact_id"])
+                        if record["artifact_id"] is not None
+                        else None,
+                        **(
+                            {
+                                "preparation": self._preparation_result(
+                                    preparation, record
+                                )
+                            }
+                            if preparation is not None
+                            else {}
+                        ),
+                        **({"launch": launch} if launch is not None else {}),
+                    )
+                )
+            items.append(
+                WorkReviewItem(
+                    id=item["id"],
+                    goal_id=item["goal_id"],
+                    goal_revision=item["goal_revision"],
+                    operator_id=item["operator_id"],
+                    brief=item["brief"],
+                    skills=item["skills"],
+                    created_at=item["created_at"],
+                    source_path=item["source_path"],
+                    base_sha=item["base_sha"],
+                    attempts=attempts,
+                )
+            )
+            if "committing_call" in item:
+                items[-1]["committing_call"] = item["committing_call"]
+                items[-1]["delegation_grant_id"] = item["delegation_grant_id"]
+        return GoalWork(goal_id=goal_id, current_revision=revision, items=items)
 
     def read_work_artifact(
         self, artifact_id: int, *, call: CallReference | None = None
@@ -2107,6 +2144,36 @@ class WorkAPI(WorkspaceDatabase):
             db.execute("BEGIN")
             self._attempt(db, attempt_id)
             return self._worker_calls(db, attempt_id)
+
+    def review_worker_calls(
+        self, attempt_id: str, *, call: CallReference | None = None
+    ) -> WorkerCallHistory:
+        """Expose the worker's recorded actions without its arguments or errors."""
+        with self._review_transaction(call) as db:
+            self._review_call(db, call, "list_worker_calls", attempt_id)
+            attempt = self._attempt(db, attempt_id)
+            item = self._item(db, attempt["work_item_id"])
+            self._owner_goal(db, item["goal_id"])
+            result = WorkerCallHistory(
+                attempt_id=attempt_id,
+                calls=self._worker_call_summaries(db, attempt_id),
+            )
+            self._save_review(db, call, item["goal_id"], result)
+            return result
+
+    def _worker_call_summaries(
+        self, db: sqlite3.Connection, attempt_id: str
+    ) -> list[WorkerCallSummary]:
+        return [
+            WorkerCallSummary(
+                tool=record["tool"],
+                outcome=record["outcome"],
+                started_at=record["started_at"],
+                finished_at=record["finished_at"],
+                artifact_id=record["artifact_id"],
+            )
+            for record in self._worker_calls(db, attempt_id)
+        ]
 
     def _worker_calls(
         self, db: sqlite3.Connection, attempt_id: str

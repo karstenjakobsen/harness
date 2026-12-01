@@ -26,6 +26,7 @@ from .models.goals import (
     GoalValidationError,
 )
 from .models.skills import SkillAPI, SkillNotFoundError, SkillValidationError
+from .models.work import WorkAPI
 
 
 def create_app(database_path: Path | str = DATABASE_PATH) -> FastAPI:
@@ -33,6 +34,7 @@ def create_app(database_path: Path | str = DATABASE_PATH) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app.state.goal_api = GoalAPI(database_path, local_owner=False)
         app.state.skill_api = SkillAPI(database_path)
+        app.state.work_api = WorkAPI(database_path)
         app.state.user_api = UserAPI(database_path)
         app.state.operator_api = OperatorAPI(database_path)
         yield

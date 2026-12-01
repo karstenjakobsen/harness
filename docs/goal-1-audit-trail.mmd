@@ -1,0 +1,31 @@
+sequenceDiagram
+    autonumber
+    actor Owner
+    participant Op as Operator (id 1, run 2)
+    participant H as Harness API
+    participant N as Nomad
+    participant W as Kiro worker<br/>claude-sonnet-4.6 / low
+
+    Owner->>Op: "create goal: bash hello world CLI. start work"
+    Note over Op: Skill read: goal-planning r3<br/>(list_skills, read_skill)
+    Op->>H: list_goals
+    H-->>Op: none
+    Op->>H: create_goal (seq 4)
+    H-->>Op: goal 1, rev 1, active
+    Op->>H: get_goal_work (seq 5)
+    Op->>H: delegate_work (seq 6)
+    H-->>Op: work item 1 (skills: none)
+    Op->>H: get_worker_options
+    H-->>Op: kiro, default sonnet-4.6 / low
+    Op->>H: prepare_attempt (seq 8)
+    H-->>Op: attempt harness-1928ca24..., ready
+    Op->>H: launch_attempt (seq 9)
+    H->>N: submit job
+    N-->>H: confirmed 16:50:31
+    N->>W: run allocation 7c9bef71
+    W->>H: submit artifact 1 hello.sh (367 B, rev 1) 16:51:08
+    N-->>H: succeeded, exit 0
+    Owner->>Op: "audit the goal"
+    Op->>H: get_goal_activity / get_goal_work / inspect_attempt_execution / get_goal_progress
+    H-->>Op: progress "unavailable", no decision recorded
+    Note over Owner,W: Open: artifact content not yet reviewed,<br/>goal not completed

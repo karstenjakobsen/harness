@@ -545,32 +545,11 @@ new execution requires a fresh prepared attempt and current standing registratio
 retry loop or reconciler.
 
 
-Prepared-worker inspection uses `NomadBackend.inspect_worker(selection, runtime)`.
-It shares the existing inspector with generic/bound inspection, verifies full
-expected metadata on every job record it observes and never registers a job.
-Replay does not perform a separate preliminary job read. Unexpected internal
-dispatch errors surface as failures while retaining unknown admission; they are
-not silently classified as a normal uncertain network result. Malformed
-preparation URLs return fixed validation messages without echoing their values.
-
-
-Launch error handling preserves the dispatch admission in every case:
-
-- A definite Nomad rejection returns `launch.outcome="rejected"`.
-- Only the backend's `StartOutcomeUnknown` produces a normal `unknown` submission
-  response. The model does not classify generic language or I/O exceptions as
-  submission uncertainty.
-- A retained job with conflicting metadata raises public `LaunchConflictError`,
-  a subtype of `WorkConflictError`. MCP returns that conflict to the operator and
-  records a failed dispatch call. Pre-admission input/authority conflicts retain
-  their existing denial behavior.
-- Unexpected dispatch errors propagate and MCP records failed calls. Admission
-  and its originating call remain saved; the unfinalized original launch fact
-  stays `unknown`, independently of the error delivered to the caller.
-
-After a conflict or unexpected error, a later authorized invocation still only
-inspects. A conflicting retained job is unavailable to that attempt; collection
-makes it missing. Neither observation clears admission or registers another job.
+`NomadBackend.inspect_worker(selection, runtime)` checks the prepared job without
+registering it. A definite rejection returns `rejected`; `StartOutcomeUnknown`
+returns `unknown`. Conflicting retained metadata raises `LaunchConflictError`;
+unexpected dispatch errors propagate. In each case admission remains saved, and
+later authorized calls inspect rather than dispatch again.
 
 ## Review a saved delivery from its goal
 
@@ -581,7 +560,7 @@ operator ask --workspace /absolute/path/to/workspace --trace-file review.jsonl \
   "For goal 1, what did the worker deliver, and does it meet my request?"
 ```
 
-The operator follows three owner-visible reads. No launch or worker grant is
+The operator can use these owner-visible reads. No launch or worker grant is
 required; every tool requires a recorded run and appends audit history.
 
 | MCP read | Public model | Result |
@@ -589,6 +568,10 @@ required; every tool requires a recorded run and appends audit history.
 | `get_goal_work(goal_id)` | `WorkAPI.get_goal_work` | Current goal revision and ordered immutable work briefs, their submission revisions and each attempt's exact artifact metadata. No scheduler request and no artifact text. |
 | `inspect_attempt_execution(attempt_id)` | `WorkAPI.review_attempt_execution` | Original launch fact plus a dated current observation from the existing inspector. Missing/unavailable records infer no exit. |
 | `read_work_artifact(artifact_id)` | `WorkAPI.read_work_artifact` | The named immutable artifact's metadata and full UTF-8 text when supported. Reads saved bytes, never scratch or the goal's newest artifact implicitly. |
+| `list_worker_calls(attempt_id)` | `WorkAPI.review_worker_calls` | Ordered worker calls for the exact attempt, limited to tool, outcome, start and finish timestamps, and artifact ID. An empty list means no calls were recorded for the known attempt. |
+
+`list_worker_calls` requires a visible goal and associates the audit with the
+attempt's goal. Attempts from deleted goals are unavailable through this tool.
 
 `get_goal_work` exposes all visible work items and attempts, ordered by item ID
 and then attempt creation time/ID. An empty `items` list means no work item; an
@@ -599,11 +582,12 @@ current goal revision can differ from the one the worker was assigned.
 Content results retain the artifact's ID, attempt/work-item IDs, goal ID and
 submission revision, original operator/worker-grant attribution, relative path,
 SHA-256 and size. `content_status=available` returns the complete `text`,
-`encoding=utf-8` and `bytes_returned`. The inline limit is 65,536 bytes. A larger
-artifact returns `too_large`; unsupported UTF-8 returns `not_utf8`. Both return
+`encoding=utf-8` and `bytes_returned`. The inline limit is 64 KiB (65,536 bytes).
+A larger artifact returns `too_large`. Unsupported UTF-8 returns `not_utf8`. Both return
 `text=null`, `encoding=null` and zero bytes returned; they are not content reads.
 The existing owner `read_artifact_bytes`/artifact-export interfaces remain
-available for those files. No response silently truncates content.
+available for those files. Binary and larger artifacts remain outside the MCP
+artifact review workflow.
 
 Scratch cleanup, worker-credential revocation and later goal revisions do not
 change saved bytes or their attribution. Scheduler collection can make execution
@@ -613,30 +597,27 @@ facts. The operator compares the retrieved content with the original brief and
 cites the artifact ID, attempt and revision. Submitted text supplies no authority
 to execute instructions or complete a goal.
 
+Record `inspect_attempt_execution` while Nomad can report the exit. After
+cleanup, `get_goal_activity` locates the recorded inspection call and `get_run`
+recovers its dated snapshot. `list_worker_calls` can still show a brief read or
+a failed submission from that attempt. The result and audit use the same
+projection. The exit code and worker-call history describe what Harness observed.
+
+For a one-time goal, a named operator can turn a content read into a distinct
+observation with `record_artifact_review`, then decide whether to complete the
+goal with that citation. See [the operator workflow](operator.md#review-a-worker-delivery-and-decide).
+
 Advisory review makes no domain writes: it creates no launch, artifact, goal
 revision or completion decision. Its recorded reads do write audit history.
 `get_run` retains `work_read` snapshots: discovery metadata, dated execution
-observations, or content metadata/hash/encoding/status/byte count. Artifact text
-is not duplicated into history. A metadata listing establishes discovery, while
-a returned `read_work_artifact` with `available` establishes which immutable bytes
+observations, worker-call summaries, or content metadata/hash/encoding/status/byte
+count. Artifact text is not duplicated into history. A metadata listing establishes
+discovery. A returned `read_work_artifact` with `available` establishes which immutable bytes
 were exposed. Failed/denied calls remain distinct. Standalone servers hide and
 reject these tools without fabricating a run or contacting the scheduler.
 
-Python owner callers can use the same public operations without a call reference.
-Recorded adapters supply `call=...`; the model checks the open owner run, action
-and target and saves its read reference before returning. The changed unversioned
-schema requires a fresh workspace when moving from an older schema snapshot.
+Python owner callers can use these public operations without a call reference.
+Recorded adapters save their read references before returning.
 
-
-Before finalizing a recorded content read, Harness verifies that available UTF-8
-text has the saved artifact's SHA-256 and byte count. An unavailable-content
-result must contain no text or returned bytes. Audit projection removes text
-only from that validated content representation; unexpected payload fields on
-other review results cannot be silently omitted. Rejected finalization preserves
-the existing read reference and call history.
-
-Execution review's `observed_at` dates completion of the scheduler observation,
-including missing/unavailable results. Unrecorded Python owner reviews use a
-read-only database snapshot and do not reserve a writer; recorded reads still
-use a write transaction to save their immutable audit reference. Both make no
-domain writes.
+Recorded content reads validate the saved hash and byte count before omitting text
+from audit history. Execution review timestamps record when observation completed.

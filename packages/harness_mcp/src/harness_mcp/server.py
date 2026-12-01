@@ -26,12 +26,14 @@ from harness_api import (
     DecisionReference,
     DelegatedCompletion,
     DelegatedGoalResult,
+    Evidence,
     GoalActivity,
     GoalAPI,
     GoalConflictError,
     GoalCreationStatus,
     GoalDefinitionChanges,
     GoalDuration,
+    GoalGraph,
     GoalNotFoundError,
     GoalProgress,
     GoalResultReference,
@@ -57,6 +59,7 @@ from harness_api import (
     WorkArtifactContent,
     WorkAuthorizationError,
     WorkConflictError,
+    WorkerCallHistory,
     WorkerOptionsResult,
     WorkExecutionReview,
     WorkItem,
@@ -71,13 +74,14 @@ from harness_api import (
 PositiveInteger = Annotated[int, Field(strict=True, gt=0, lt=2**63)]
 HARNESS_TOOLS = get_args(HarnessTool.__value__)
 WRITE_TOOLS = OPERATOR_WRITE_TOOLS
-HISTORY_TOOLS = ("get_goal_activity", "get_run")
+HISTORY_TOOLS = ("get_goal_activity", "get_run", "get_goal_graph")
 SKILL_TOOLS = ("list_skills", "read_skill")
 WORK_READ_TOOLS = (
     "get_goal_work",
     "inspect_attempt_execution",
     "read_work_artifact",
     "get_worker_options",
+    "list_worker_calls",
 )
 RUN_REQUIRED_TOOLS = WRITE_TOOLS + HISTORY_TOOLS + SKILL_TOOLS + WORK_READ_TOOLS
 
@@ -147,7 +151,9 @@ def _result_references(
             goal_id=result["goal_id"],
             revision=result["revision"],
             status=result.get("status"),
-            observation_ids=[],
+            observation_ids=[result["evidence_id"]]
+            if tool == "record_artifact_review"
+            else [],
             decision=_decision_reference(result) if tool == "complete_goal" else None,
         )
     ]
@@ -186,6 +192,7 @@ class HarnessServer(FastMCP):
                 "complete_goal": "expected_revision",
                 "revise_goal": "expected_revision",
                 "delegate_work": "expected_revision",
+                "record_artifact_review": "expected_revision",
                 "get_goal_progress": "revision",
                 "read_skill": "revision",
             }.get(tool)
@@ -201,6 +208,7 @@ class HarnessServer(FastMCP):
                         "create_goal",
                         "get_run",
                         "get_worker_options",
+                        "list_worker_calls",
                         *SKILL_TOOLS,
                     )
                     else None,
@@ -211,14 +219,19 @@ class HarnessServer(FastMCP):
                     if tool == "read_skill" and isinstance(skill_id, str)
                     else None,
                     target_attempt_id=arguments.get("attempt_id")
-                    if tool in ("launch_attempt", "inspect_attempt_execution")
+                    if tool
+                    in (
+                        "launch_attempt",
+                        "inspect_attempt_execution",
+                        "list_worker_calls",
+                    )
                     and isinstance(arguments.get("attempt_id"), str)
                     else None,
                     target_work_item_id=_positive_id(arguments.get("work_item_id"))
                     if tool == "prepare_attempt"
                     else None,
                     target_artifact_id=_positive_id(arguments.get("artifact_id"))
-                    if tool == "read_work_artifact"
+                    if tool in ("read_work_artifact", "record_artifact_review")
                     else None,
                     target_run_id=_positive_id(arguments.get("run_id"))
                     if tool == "get_run"
@@ -282,7 +295,8 @@ class HarnessServer(FastMCP):
                         call,
                         "returned",
                         history_result=cast(
-                            GoalActivity | OperatorRun, result.structuredContent
+                            GoalActivity | OperatorRun | GoalGraph,
+                            result.structuredContent,
                         ),
                     )
                 else:
@@ -582,6 +596,31 @@ def create_server(
         )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def list_worker_calls(attempt_id: str) -> WorkerCallHistory:
+        """Read the attempt's recorded worker calls, even after scheduler cleanup.
+
+        Use goal activity and get_run for dated execution observations saved by
+        inspect_attempt_execution before cleanup. An empty list means no calls
+        were recorded for this attempt.
+        """
+        return work.review_worker_calls(
+            attempt_id, call=server.audited_invocation().call
+        )
+
+    if run_id is not None:
+
+        @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+        def get_goal_graph(goal_id: PositiveInteger) -> GoalGraph:
+            """Read a goal, its descendants to depth 3 and every linked record as nodes and edges.
+
+            Includes revisions, work, attempts, launches, saved execution observations,
+            artifacts, evidence, decisions, worker calls, and every audited call in runs
+            linked to these goals. A concerns edge links a call to a goal; calls without
+            one only shared the run. Execution nodes are saved observations, not live state.
+            """
+            return work.get_goal_graph(goal_id, call=server.audited_invocation().call)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     def read_work_artifact(artifact_id: PositiveInteger) -> WorkArtifactContent:
         """Read the exact saved artifact's UTF-8 text and original attribution after scratch cleanup.
 
@@ -594,6 +633,28 @@ def create_server(
         )
 
     if run_id is not None:
+
+        @server.tool(
+            annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True)
+        )
+        def record_artifact_review(
+            goal_id: PositiveInteger,
+            expected_revision: PositiveInteger,
+            artifact_id: PositiveInteger,
+            assessment: str,
+        ) -> Evidence:
+            """Record an assessment after reading this artifact's saved contents.
+
+            A review may explain what fell short. It returns an evidence_id and
+            preserves goal status. Use complete_goal separately if warranted.
+            """
+            return api.record_artifact_review(
+                goal_id,
+                expected_revision,
+                artifact_id,
+                assessment,
+                call=server.audited_invocation().call,
+            )
 
         @server.tool(
             annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True)

@@ -1,0 +1,41 @@
+  {
+    "goal_id": 1,
+    "current_revision": 1,
+    "status": "completed",
+    "generated_at": "2026-12-01 05:45:00",
+    "nodes": [
+      {"id": "goal:1", "type": "goal", "label": "Hello world bash CLI script", "at": "05:34:59",
+       "data": {"status": "completed", "revision": 1, "success_criteria": "..."}},
+      {"id": "revision:1:1", "type": "revision", "data": {"revision": 1, "committing_call": "call:1:4"}},
+      {"id": "workitem:1", "type": "work_item", "data": {"goal_revision": 1, "brief": "...", "delegation_grant_id": null}},
+      {"id": "attempt:harness-d2d7...", "type": "attempt",
+       "data": {"worker": "kiro", "model": "claude-sonnet-4.6", "effort": "low", "ready_at": "05:35:37"}},
+      {"id": "launch:harness-d2d7...", "type": "launch",
+       "data": {"outcome": "confirmed", "job_id": "harness-d2d7...", "admitted_at": "05:35:39", "grant_id": null}},
+      {"id": "execution:harness-d2d7...", "type": "execution",
+       "data": {"availability": "observed", "state": "succeeded", "exit_code": 0, "observed_at": "05:41:06"}},
+      {"id": "artifact:1", "type": "artifact",
+       "data": {"relative_path": "hello.sh", "size_bytes": 41, "sha256": "d2b80778...", "grant_id": 1}},
+      {"id": "evidence:1", "type": "evidence",
+       "data": {"source": "artifact_review", "submitted_by": null, "observed_by": null, "requested_by": null}},
+      {"id": "decision:2", "type": "decision",
+       "data": {"recorded_by_operator_id": 1, "rationale": "...", "completion_grant_id": null}},
+      {"id": "call:1:4", "type": "call", "data": {"run_id": 1, "sequence": 4, "tool": "create_goal", "outcome": "returned"}},
+      {"id": "operator:1", "type": "operator", "data": {}},
+      {"id": "grant:1", "type": "grant", "data": {"kind": "worker"}}
+    ],
+    "edges": [
+      {"from": "goal:1", "to": "revision:1:1", "type": "has_revision"},
+      {"from": "call:1:4", "to": "revision:1:1", "type": "committed"},
+      {"from": "revision:1:1", "to": "workitem:1", "type": "delegated_as"},
+      {"from": "workitem:1", "to": "attempt:harness-d2d7...", "type": "attempted_by"},
+      {"from": "attempt:harness-d2d7...", "to": "launch:harness-d2d7...", "type": "launched_as"},
+      {"from": "launch:harness-d2d7...", "to": "execution:harness-d2d7...", "type": "observed_as"},
+      {"from": "attempt:harness-d2d7...", "to": "artifact:1", "type": "produced"},
+      {"from": "artifact:1", "to": "evidence:1", "type": "reviewed_in", "data": {"content_read": "call:1:11"}},
+      {"from": "evidence:1", "to": "decision:2", "type": "cited_by"},
+      {"from": "decision:2", "to": "goal:1", "type": "completes", "data": {"revision": 1}},
+      {"from": "operator:1", "to": "call:1:4", "type": "made"},
+      {"from": "grant:1", "to": "artifact:1", "type": "authorized"}
+    ]
+  }

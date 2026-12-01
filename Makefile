@@ -6,10 +6,17 @@ PYTEST = $(RUN) --all-packages pytest
 DEV_DB = .harness/goals.sqlite3
 
 .PHONY: install api check format reset-db test test-live test-live-extended test-nomad \
-	worker-image nomad-server nomad-agent nomad-up nomad-down
+	worker-image nomad-server nomad-agent nomad-up nomad-down codebase-memory-setup codebase-memory-run
 
 install:
 	$(UV) sync --locked --all-packages
+
+codebase-memory-setup:
+	$(UV) venv .harness/codebase-memory
+	$(UV) pip install --python .harness/codebase-memory/bin/python codebase-memory-mcp
+
+codebase-memory-run:
+	@.harness/codebase-memory/bin/codebase-memory-mcp
 
 api:
 	$(RUN) --package harness-api uvicorn harness_api.app:app --host 127.0.0.1 --port 8000

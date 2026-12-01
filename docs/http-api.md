@@ -26,6 +26,7 @@ curl --fail --silent --show-error http://127.0.0.1:8000/goals
 | `GET` | `/goals/{goal_id}/progress` | Assess the optional `revision` with evidence available now |
 | `GET` | `/goals/{goal_id}/history` | Read revision timestamps, submissions and saved completions |
 | `GET` | `/goals/{goal_id}/history?view=activity` | Read the goal timeline and discover related operator runs |
+| `GET` | `/goals/{goal_id}/graph` | Read the goal, descendants to depth 3 and every linked record and run call as nodes and edges |
 | `GET` | `/runs/{run_id}` | Read the run identity, timing, outcome and ordered tool calls |
 | `GET` | `/skills` | List skills and revisions in the workspace owner’s current catalog |
 | `GET` | `/skills/{skill_id}/revisions/{revision}` | Read the exact saved manifest, instructions and source provenance |
@@ -42,148 +43,69 @@ An identical observation retry returns HTTP 200 with the original evidence ID.
 Reusing a saved report’s key with different content returns 409. Submitting a new
 observation dated after today in UTC returns 422 and leaves its retry key available.
 A stale completion revision, conflicting completion retry, or citation from
-another goal returns 422.
+another goal returns 422. A cited artifact review must match the completion
+revision.
+
+Progress and history can include an operator's `source=artifact_review`
+observation. Its `artifact_review` object records the exact artifact and SHA-256,
+attempt, submitting worker grant, reviewer operator ID, and content-read reference.
+The user ID in `submitted_by` is null for this evidence type. It contributes no
+owner-confirmed dates. See [the operator workflow](operator.md#review-a-worker-delivery-and-decide).
 
 ### Operator activity
 
-Start with `GET /goals/{goal_id}/history?view=activity`. Its `timeline` contains
-`revision`, `observation`, `decision` and `call` entries ordered by UTC `at`.
-Calls use their start time. Timestamps can include fractional seconds. Entries
-with equal timestamps sort by revision, observation, call, and decision, then
-by their stable IDs. Each call gives its
-`run_id`, `sequence`, `tool`, `outcome` and `relationship` to the goal. The
-relationship is `listed`, `descendant`, `requested`, `completion_target`,
-`creation_result`, or `revision_target`.
-Requested targets contribute to the timeline when they resolved to an
-owner-visible goal at call start. Returned goals and committed or retrieved
-revision references also contribute to the timeline. A denied attempt appears
-in run history, and appears on the goal timeline if the target resolved at
-call start. The goal's definition, status, and decisions are preserved.
-The revision list remains available at `/goals/{goal_id}/history`.
+`GET /goals/{goal_id}/history?view=activity` returns a timeline of revisions,
+observations, decisions and related calls ordered by timestamp and stable IDs.
+Follow a call's `run_id` to `GET /runs/{run_id}` for its ordered calls, outcomes,
+and saved commit, retrieval and read references. Denied calls appear in the run;
+they also appear on the goal timeline when the target resolved at call start.
+The ordinary history endpoint retains the revision list.
 
-Follow a `run_id` to `GET /runs/{run_id}`. An advisory run has null operator and
-grant fields. A named local run uses mode `delegated` with a stable `operator_id` and null grant fields; a scoped delegated run identifies the operator and exact grant. Operator completion records retain `recorded_by_operator_id` and have `completion_grant_id: null` when registration supplied authority. Original launches likewise retain their operator and originating call with `grant_id: null` for standing authority.
-Work delegation runs retain their exact scoped `delegation_grant_id` in Python,
-HTTP and MCP; named sessions retain null even when delegating work. Completion runs retain `completion_grant_id` and `granted_goal_id`. A run with
-a creation or revision grant includes `definition_grant` with `id`, `operator_id`,
-`action`, and `goal_id`. The action is `create_goal` for top-level creation with
-`goal_id: null`, `create_subgoal` with the parent’s ID, or `revise_goal` for a single goal. The run outcome is
-`succeeded`, `failed`, or `unfinished`.
-A launch error, such as an existing trace file, marks the run `failed`.
-Calls are ordered by `sequence` and retain the requested goal ID and revision
-or the requested run ID (`target_run_id`), including on denial. The call outcome
-is `returned`, `denied`, `failed`, or `unfinished`. A successful empty goal
-result has `returned_goals: []`. History reads use `returned_history`. Skill calls
-use `returned_skills`, an ordered list of `{id, revision}` references. A
-successful empty catalog listing returns `[]`. A call without a returned
-result has all three fields set to `null`.
+Runs distinguish advisory sessions, named operators and exact scoped grants.
+Standing registration leaves grant IDs null. Decisions retain the decision maker,
+rationale and evidence citations; observations retain their original attribution.
+A committing call remains linked even if delivery is interrupted. Authorized
+retries reference the original result. Returned read references record what was
+exposed to the transport, not whether the assistant received it.
 
-For `create_subgoal`, the parent’s activity lists the call as `requested`.
-Follow its run ID and sequence to see `target_goal_id` and `target_revision`
-for the parent and `committed_revision` for the new child. An identical retry
-has a `retrieved_revision`. Open `GET /goals/{child_id}/history?view=activity`
-to find the `creation_result` and follow revision 1’s `committing_call` back
-to the original call. This link survives an interruption before reply delivery.
-A denied call has no saved result. Once a call commits or retrieves a child,
-its audit record preserves that fact even if delivery fails.
+Recorded MCP calls capture typed references and outcomes, not prompts, raw
+arguments, results or credentials. Direct model and HTTP reads are not captured.
+`get_goal_activity` and `get_run` expose snapshots through recorded MCP sessions
+and audit those reads; standalone sessions without a run hide and reject them.
+Skill listings record discovery, while exact skill reads link to the saved revision
+and its `/reads` reverse lookup. Work review references retain metadata and read
+status without duplicating artifact text. See the [worker review guide](worker-handoff.md#review-a-saved-delivery-from-its-goal)
+and [launch guide](worker-handoff.md#launch-through-a-recorded-operator-session).
 
-For a `list_skills` call, these references identify the descriptions made
-available for discovery. For a `read_skill` call, `target_skill_id` and
-`target_revision` identify the requested revision. An invalid skill ID yields
-a denied attempt with a null `target_skill_id`. A returned reference
-identifies the instructions Harness handed to the transport. To inspect them,
-follow the reference to `GET /skills/{skill_id}/revisions/{revision}`. Append
-`/reads` to find the calls that returned those instructions. A listing alone
-contributes zero entries to that reverse lookup.
+### Goal graph
 
-Each result reference retains its goal ID, revision and any returned status. `observation_ids`
-identifies observation records returned by a progress call. A result's `decision`
-identifies the event and its citations, including the statement evidence ID when
-present. For completion, follow `committed_event_id` from the call to the timeline's
-decision and its `committing_call`. An identical authorized retry uses
-`retrieved_event_id`. The decision records the rationale, operator, and grant.
-The observation entries resolve each evidence ID to its submitter and timestamp.
+`GET /goals/{goal_id}/graph` and the MCP tool `get_goal_graph(goal_id)` return the
+same model result: `{goal_id, current_revision, status, depth_limit, nodes, edges}`.
+Each node has `{id, type, label, at, data}`, where `data` is the existing record
+with its field names unchanged. Each edge has `{from, to, type}` and optional
+`data`. Node IDs such as `goal:1`, `revision:1:2`, `attempt:<id>`, `call:<run>:<sequence>`
+and `skill:<id>:<revision>` are stable, so a UI can merge repeated reads. Output
+is ordered by `at` and ID, and contains no layout.
 
-For goal definitions, a revision entry's `committing_call` identifies its run
-and sequence. Follow it to the call's `committed_revision`, which carries
-`goal_id` and `revision`. An identical authorized creation retry has its own call
-with `retrieved_revision` pointing to revision 1. A revision call with a stale
-`expected_revision` conflicts. A patch that leaves the definition unchanged can
-return the current revision without a commit. Direct owner and HTTP revisions
-have `committing_call: null`, as do revisions saved before definition auditing.
+| Node types | Edge types |
+| --- | --- |
+| `goal`, `revision`, `work_item`, `attempt`, `launch`, `execution`, `artifact`, `evidence`, `decision`, `run`, `call`, `operator`, `grant`, `skill`, `worker_call` | `child_of`, `has_revision`, `has_evidence`, `delegated_as`, `attempted_by`, `launched_as`, `observed_as`, `produced`, `reviewed_in`, `cites`, `completes`, `contains`, `next`, `made`, `authorized`, `concerns`, `committed`, `read`, `returned_skill`, `worker_called`, `submitted` |
 
-`operator call --operator NAME get_goal_activity --json '{"goal_id":1}'` and
-`operator call --operator NAME get_run --json '{"run_id":1}'` read these records
-through MCP and append their own audit history. Advisory and
-delegated `operator ask` sessions can use these queries through the read-only
-MCP tools `get_goal_activity` and `get_run`, including for other operators'
-runs in the same workspace. A standalone MCP server without a recorded run
-omits both tools from discovery and rejects direct calls to them.
+Descendants come from the same visible subtree as `get_goal_tree`, to depth 3.
+A depth-3 goal with saved children reports `children_truncated: true`. Request it
+as a new root to see more. A run is linked when any of its calls concerns an
+included goal. Every call in that run then appears with `data` equal to the
+`get_run` entry, including `list_skills`, `read_skill`, `list_goals` and
+`get_worker_options`. A `concerns` edge carries the activity `relationship`.
+Calls without one shared the run but targeted no included goal. Call edges
+follow the references in the call's audit. Goal and work reads link to the
+records saved in their results. An artifact read can return metadata even when
+its content is unavailable. The artifact node and read edge identify the
+record, and the call's `work_read.content_status` identifies what was exposed.
 
-For `get_goal_activity`, `returned_history` contains the goal ID and ordered
-timeline references, including revision numbers and their committing calls,
-observation IDs, decision IDs and citations, and related call entries. For
-`get_run`, it contains the inspected run ID and its outcome, plus each call's
-run ID, sequence, outcome, and commit or retrieval references as returned at
-read time. For example, a saved read can show an `unfinished` call with a
-committed revision after the call itself becomes `returned`. The snapshot
-excludes the executing call. Inspecting an earlier history read exposes its
-saved references one level deep.
-
-Audit capture covers Harness MCP calls in recorded runs. It stores typed references and
-outcomes. Prompt text, raw tool arguments and results, and credentials are
-excluded. Direct model and HTTP reads fall outside capture. `call` uses recorded
-MCP, so its reads are captured. Owner reports entered through the model appear
-in the timeline with their original attribution.
-
-A read reference is saved before MCP hands the response to the transport.
-Receipt by the assistant can remain unknown if the connection drops. A revision
-or completion transaction saves its committing call even if the call remains
-`unfinished` after an interruption. Direct owner completions
-have `committing_call: null`. All MCP goal writes require a recorded run.
-
-The `harness_api` package follows MVC. `GoalAPI`, `SkillAPI`, `UserAPI`, and `OperatorAPI`
-own persistence and business rules. The FastAPI controllers call those models,
-and Pydantic views define the HTTP request and response bodies. Registration calls its public model; CLI tool invocations use MCP, whose handlers
-call the public models. Start FastAPI and run the CLI from the
-same workspace to use the same SQLite database.
-
-Run `make test` for the offline suite and `make check` for lint and formatting.
-Run `make test-live` separately with Codex signed in. It populates temporary workspaces through
-registration and MCP CLI for operator actions, uses public models for owner-only
-fixture setup, verifies MCP reads and writes, and checks the replies. The
-shared history test follows a revision to its committing call and a separate
-operator's history read over HTTP.
-Test teardown removes the workspace and its database even if an assertion fails.
-
-
-A recorded `prepare_attempt` call exposes `target_work_item_id` and its linked
-`prepared_attempt_id` once reserved. Goal work discovery references the attempt’s
-reservation and readiness calls.
-
-Recorded launch runs also expose nullable `launch_grant_id`. A `launch_attempt`
-call retains `target_attempt_id`, owner-visible `resolved_attempt_id`, the exact
-session launch grant and `launch` result. The latter separates the original
-submission outcome and originating call from replay's current inspection. These
-fields survive interrupted delivery and scheduler collection; launch does not
-change a goal's lifecycle status. HTTP offers history reads for this audit, while
-launch admission is the public Python/recorded MCP operation described in the
-[worker guide](worker-handoff.md#launch-through-a-recorded-operator-session).
-
-Recorded work-review calls expose requested/resolved artifact IDs and attempt
-identities plus a nullable `work_read` result reference. Discovery references keep
-immutable briefs, saved workspace inputs, delegation grant/committing-call
-provenance where present, and exact attempt/artifact associations; execution references
-keep the observation made by that call; content references keep the exact saved
-artifact metadata, representation status, encoding and byte count without
-repeating the text. Later run reads retain those snapshots. Only a returned
-available content read establishes exposure of the artifact bytes. These fields
-appear consistently in public run reads, HTTP run responses and recorded MCP
-history. Review adds audit records without domain writes; HTTP adds no new work
-write or review-decision endpoint. See [reviewing a saved delivery](worker-handoff.md#review-a-saved-delivery-from-its-goal).
-
-
-Content-read finalization validates the actual UTF-8 payload against its saved
-artifact hash and byte count before omitting text from the audit reference.
-Changed/missing text or unreported content is rejected without rewriting history.
-Execution review timestamps are captured after the observation completes.
+`execution` nodes come from saved `inspect_attempt_execution` observations only.
+The graph never contacts Nomad and implies no worker exit when none was saved.
+An observation links to its attempt when the saved read contains no launch.
+Launches appear even when an attempt has no preparation record. A recorded MCP
+read saves `{goal_id, node_ids}` as its history reference and excludes its own
+call. HTTP reads are not audited.

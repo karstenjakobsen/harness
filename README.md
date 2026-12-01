@@ -85,4 +85,4 @@ make test
 The offline suite includes the installed-wheel rendering check and direct
 worker entrypoint tests. `make test-live` runs signed-in operator acceptance
 separately. Image builds and real Nomad tests have their own prerequisites in
-the worker and local-cluster guides.
+the worker and local-cluster guides. Test

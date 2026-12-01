@@ -79,8 +79,10 @@ attempt and exact grant.
 | --- | --- |
 | Operator reads | `list_goals`, `get_goal_tree`, `get_goal_progress`, `list_skills`, `read_skill` |
 | Worker options | `get_worker_options()` returns availability, the configured worker/image, observed CLI catalog, model-specific effort levels and workspace defaults. Recorded owner-visible read, including advisory sessions; grants no preparation or launch authority. |
-| Recorded work review | `get_goal_work(goal_id)`, `inspect_attempt_execution(attempt_id)`, `read_work_artifact(artifact_id)`. Owner-visible reads requiring a recorded run, available in advisory sessions without write grants. Audit identifies exact saved artifacts; review makes no domain writes. |
+| Recorded work review reads | `get_goal_work(goal_id)`, `inspect_attempt_execution(attempt_id)`, `read_work_artifact(artifact_id)`, `list_worker_calls(attempt_id)`. Owner-visible reads requiring a recorded run, available in advisory sessions. Audit identifies exact saved artifacts and records the worker-call fields returned. |
+| Artifact review observation | `record_artifact_review(goal_id, expected_revision, artifact_id, assessment)`. Requires active named registration and a successful content read by that registration. Returns an evidence ID for a one-time goal without changing its status. |
 | Recorded-run history | `get_goal_activity`, `get_run`; require a recorded run and audit returned references |
+| Goal graph | `get_goal_graph(goal_id)` returns the goal and its descendants to depth 3 as nodes and edges. It covers revisions, work, attempts, launches, saved execution observations, artifacts, evidence, decisions, worker calls, skills, and every call in each linked run. Requires a recorded run; the audit saves the returned node IDs. Also `GET /goals/{goal_id}/graph`. |
 | Named registration | All operator tools above and below. `prepare_attempt(work_item_id, retry_key, worker?, model?, effort?)` uses workspace defaults when selection is omitted; model/effort overrides must be supplied together. Invalid pairs are rejected before reservation. Active registration is rechecked on writes. |
 | Scoped definition grants | `create_goal`, `create_subgoal`, `revise_goal`; only the exact granted action/target. A planning grant exposes `create_goal` and `create_subgoal` under goals that grant saved. |
 | Scoped delegation grants | `delegate_work(goal_id, expected_revision, brief, workspace_input, retry_key)`; recorded run and exact active delegation grant for that goal and current revision. Saves a brief without preparing an attempt. |
@@ -136,6 +138,8 @@ Variables: `UV` (default `uv`), `WORKER_IMAGE` (default `harness-worker:slice10`
 | Target | Purpose |
 | --- | --- |
 | `make install` | Install locked workspace/development dependencies into `.venv`. |
+| `make codebase-memory-setup` | Install the optional [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) developer tool into `.harness/codebase-memory`. Requires network access. |
+| `make codebase-memory-run` | Run its local MCP server over stdio; configure a development MCP client to run `make -s -C /path/to/harness codebase-memory-run`. The tool keeps its index in its own user cache. It is separate from the operator. |
 | `make api` | Run FastAPI on `127.0.0.1:8000`. |
 | `make check`, `make format` | Check lint/formatting, or apply formatting. |
 | `make reset-db` | Delete the dev database `.harness/goals.sqlite3`; the next start recreates it from `schema.sql`. Stop the API first. |

@@ -1,0 +1,138 @@
+name: Live Kiro worker
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deliver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install and check runner prerequisites
+        run: |
+          pipx install uv==0.9.30 --force
+          make install
+          docker info --format '{{.ServerVersion}}'
+          docker compose version
+          uid=$(id -u)
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$uid.service"
+          export XDG_RUNTIME_DIR="/run/user/$uid"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          systemctl --user show --property=Version
+          infra/nomad/cluster.sh assert-down
+          .venv/bin/python - <<'PY'
+          import socket
+
+          for port in range(14646, 14653):
+              with socket.socket() as listener:
+                  listener.bind(("127.0.0.1", port))
+          PY
+          {
+            echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+            echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
+            echo "WORKSPACE=$(mktemp -d "$RUNNER_TEMP/harness-kiro.XXXXXX")"
+          } >> "$GITHUB_ENV"
+
+      - name: Start Nomad and configure Kiro
+        id: setup
+        env:
+          KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
+        run: |
+          if [[ -z $KIRO_API_KEY ]]; then
+            echo "::error::Set the repository Actions secret KIRO_API_KEY."
+            exit 1
+          fi
+          echo 'attempted=true' >> "$GITHUB_OUTPUT"
+          .venv/bin/operator setup --workspace "$WORKSPACE" --worker kiro \
+            --model claude-sonnet-4.6 --effort low
+
+      - name: Launch Kiro and verify the saved delivery
+        id: delivery
+        run: |
+          call() { .venv/bin/operator call --workspace "$WORKSPACE" --operator planner "$@"; }
+
+          goal=$(call create_goal --json '{"title":"Write a one-line test artifact","retry_key":"live-kiro-goal"}')
+          goal_id=$(jq -er .goal_id <<< "$goal")
+          revision=$(jq -er .revision <<< "$goal")
+          goal_args=$(jq -nc --argjson id "$goal_id" '{goal_id: $id}')
+          item=$(call delegate_work --json "$(jq -nc --argjson id "$goal_id" --argjson rev "$revision" '{
+            goal_id: $id, expected_revision: $rev, retry_key: "live-kiro-brief",
+            brief: "Create result.txt containing the exact line kiro-worker-ready. Submit the file with submit_work_result.",
+            workspace_input: {source_path: null, base_sha: null}
+          }')" | jq -er .id)
+          prepared=$(call prepare_attempt --json "$(jq -nc --argjson id "$item" '{
+            work_item_id: $id, retry_key: "live-kiro-attempt"
+          }')")
+          jq -e '.worker == "kiro" and .model == "claude-sonnet-4.6" and .effort == "low" and .ready_at != null' <<< "$prepared"
+          attempt=$(jq -er .attempt_id <<< "$prepared")
+          echo "attempt=$attempt" >> "$GITHUB_OUTPUT"
+          attempt_args=$(jq -nc --arg id "$attempt" '{attempt_id: $id}')
+          call launch_attempt --json "$attempt_args" | jq -e '.launch.outcome == "confirmed"'
+
+          deadline=$((SECONDS + 180))
+          while (( SECONDS < deadline )); do
+            observed=$(call inspect_attempt_execution --json "$attempt_args")
+            work=$(call get_goal_work --json "$goal_args")
+            artifact=$(jq -r --arg id "$attempt" '.items[].attempts[] | select(.id == $id) | .artifact.id // empty' <<< "$work")
+            if [[ -n $artifact ]]; then
+              call read_work_artifact --json "$(jq -nc --argjson id "$artifact" '{artifact_id: $id}')" |
+                jq -e '.artifact.relative_path == "result.txt" and (.text | rtrimstr("\n")) == "kiro-worker-ready"'
+              call get_goal_tree --json "$goal_args" | jq -e '.goals[0].status == "draft"'
+              echo "Kiro attempt $attempt delivered artifact $artifact through worker MCP."
+              exit 0
+            fi
+            case $(jq -r '.inspection.status.state // empty' <<< "$observed") in
+              succeeded|failed|stopped) break ;;
+            esac
+            sleep 3
+          done
+
+          echo "::error::Kiro attempt $attempt did not deliver an artifact."
+          jq '.inspection' <<< "$observed"
+          allocation=$(jq -r '.inspection.status.allocation_id // empty' <<< "$observed")
+          if [[ -n $allocation ]]; then
+            curl -fsS --max-time 5 "http://127.0.0.1:14646/v1/allocation/$allocation" |
+              jq '.TaskStates.workload.Events | map({Type, ExitCode, OOMKilled})' || true
+          fi
+          exit 1
+
+      - name: Show Kiro worker logs
+        if: failure() && steps.delivery.outputs.attempt != ''
+        env:
+          ATTEMPT_ID: ${{ steps.delivery.outputs.attempt }}
+        run: |
+          allocations=$(curl -fsS --max-time 5 "http://127.0.0.1:14646/v1/job/$ATTEMPT_ID/allocations" |
+            jq -r '.[].ID') || true
+          if [[ -z $allocations ]]; then
+            echo "No Nomad allocation found for $ATTEMPT_ID."
+            exit 0
+          fi
+
+          marker=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$marker"
+          while IFS= read -r allocation; do
+            for stream in stdout stderr; do
+              echo "Nomad workload $stream ($allocation)"
+              curl -fsS --max-time 10 \
+                "http://127.0.0.1:14646/v1/client/fs/logs/$allocation?task=workload&type=$stream&plain=true&origin=end&offset=16000" ||
+                echo "Could not retrieve $stream."
+              echo
+            done
+          done <<< "$allocations"
+          echo "::$marker::"
+
+      - name: Clean up the test cluster
+        if: always() && steps.setup.outputs.attempted == 'true'
+        run: |
+          make nomad-down
+          infra/nomad/cluster.sh assert-down

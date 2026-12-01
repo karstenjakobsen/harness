@@ -47,6 +47,7 @@ from .models.goals import (
     GoalTree,
     GoalValidationError,
 )
+from .models.graph import GRAPH_DEPTH_LIMIT, GoalGraph, GraphEdge, GraphNode
 from .models.launch import (
     AttemptLaunch,
     AttemptPreparation,
@@ -83,6 +84,7 @@ from .models.work import (
     WorkBrief,
     WorkConflictError,
     WorkerCall,
+    WorkerCallHistory,
     WorkExecutionReview,
     WorkItem,
     WorkNotFoundError,
@@ -112,6 +114,7 @@ __all__ = [
     "ADMIN_USER_ID",
     "DATABASE_PATH",
     "DEFINITION_ACTION_TOOLS",
+    "GRAPH_DEPTH_LIMIT",
     "MAX_ARTIFACT_BYTES",
     "MAX_INLINE_ARTIFACT_BYTES",
     "OPERATOR_WRITE_TOOLS",
@@ -142,6 +145,7 @@ __all__ = [
     "GoalDefinitionChanges",
     "GoalDraftFields",
     "GoalDuration",
+    "GoalGraph",
     "GoalNotFoundError",
     "GoalProgress",
     "GoalResultReference",
@@ -152,6 +156,8 @@ __all__ = [
     "GoalTree",
     "GoalValidationError",
     "GoalWork",
+    "GraphEdge",
+    "GraphNode",
     "HarnessTool",
     "LaunchConflictError",
     "LaunchGrant",
@@ -196,6 +202,7 @@ __all__ = [
     "WorkStorageError",
     "WorkValidationError",
     "WorkerCall",
+    "WorkerCallHistory",
     "WorkerOptions",
     "WorkerOptionsResult",
     "WorkerRuntime",
