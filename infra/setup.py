@@ -1,6 +1,6 @@
 """Prepare local workers: Nomad, images, worker MCP (Compose), runtime files and the planner operator.
 
-Run from the activated Harness environment: python setup.py [--workspace DIR] [--worker kiro|codex]
+Run from the activated Harness environment: python infra/setup.py [--workspace DIR] [--worker kiro|codex]
 """
 
 import argparse
@@ -68,7 +68,7 @@ def _preflight(checkout: Path) -> str:
     if sys.platform != "linux":
         raise SetupError("Local worker setup requires Linux.")
     if not (checkout / "infra/nomad/cluster.sh").is_file():
-        raise SetupError("Run setup.py from the Harness checkout.")
+        raise SetupError("Run infra/setup.py from the Harness checkout.")
     for tool in (
         "bash",
         "docker",
@@ -170,7 +170,7 @@ def worker_compose(
         "--project-name",
         f"harness-worker-{key}",
         "--file",
-        str(Path(__file__).resolve().parent / "infra/worker/compose.yaml"),
+        str(Path(__file__).resolve().parent / "worker/compose.yaml"),
     )
     return command, {
         "HARNESS_WORKSPACE": str(workspace),
@@ -281,7 +281,7 @@ def setup_workspace(
     model: str | None = None,
     effort: str | None = None,
 ) -> tuple[WorkerRuntime, dict[str, str], Path, str, WorkerOptions]:
-    checkout = Path(__file__).resolve().parent
+    checkout = Path(__file__).resolve().parents[1]
     workspace = workspace.resolve(strict=True)
     if (model is None) != (effort is None):
         raise SetupError("Supply --model and --effort together.")

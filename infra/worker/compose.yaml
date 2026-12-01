@@ -1,4 +1,4 @@
-# One project per workspace (setup.py sets the variables and the project name).
+# One project per workspace (infra/setup.py sets the variables and the project name).
 # mcp serves the worker MCP; the *-worker services only build the worker images.
 services:
   mcp:
@@ -38,7 +38,7 @@ services:
     profiles: [build]
     build:
       context: ../..
-      dockerfile: workers/Dockerfile.Kiro
+      dockerfile: infra/worker/Dockerfile.kiro
       provenance: false
     image: ${HARNESS_REGISTRY}/harness-kiro-worker:${HARNESS_TAG}
 
@@ -46,6 +46,6 @@ services:
     profiles: [build]
     build:
       context: ../..
-      dockerfile: workers/Dockerfile
+      dockerfile: infra/worker/Dockerfile.codex
       provenance: false
     image: ${HARNESS_REGISTRY}/harness-codex-worker:${HARNESS_TAG}

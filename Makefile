@@ -12,7 +12,7 @@ install:
 	$(UV) sync --locked --all-packages
 
 setup: install
-	.venv/bin/python setup.py $(SETUP_ARGS)
+	.venv/bin/python infra/setup.py $(SETUP_ARGS)
 
 codebase-memory-setup:
 	$(UV) venv .harness/codebase-memory
@@ -35,7 +35,7 @@ reset-db:
 	rm -f $(DEV_DB) $(DEV_DB)-wal $(DEV_DB)-shm $(DEV_DB)-journal
 
 reset-full-env:
-	.venv/bin/python reset_env.py $(RESET_ARGS)
+	.venv/bin/python infra/reset_env.py $(RESET_ARGS)
 
 kiro-clean:
 	$(MAKE) install
@@ -50,7 +50,7 @@ test-nomad: nomad-up
 	HARNESS_NOMAD_ADDR=$(NOMAD_ADDR) $(PYTEST) -q -s -m nomad
 
 worker-image:
-	docker build --provenance=false --tag $(WORKER_IMAGE) --file workers/Dockerfile .
+	docker build --provenance=false --tag $(WORKER_IMAGE) --file infra/worker/Dockerfile.codex .
 
 nomad-server:
 	infra/nomad/cluster.sh server

@@ -81,8 +81,8 @@ Variables: `UV` (default `uv`), `WORKER_IMAGE` (default `harness-worker:slice10`
 | Target | Purpose |
 | --- | --- |
 | `make install` | Install locked workspace/development dependencies into `.venv`. |
-| `make setup` | Run `python setup.py` after `make install`; pass options with `SETUP_ARGS`, e.g. `make setup SETUP_ARGS="--worker codex"`. Prepare local workers for a workspace: Nomad, worker images and worker MCP (via `infra/worker/compose.yaml`), runtime files and the `planner` operator. See [worker setup](docs/worker-handoff.md#set-up-a-local-worker-runtime). |
-| `make reset-full-env` | Run `python reset_env.py` (options via `RESET_ARGS`, e.g. `--workspace DIR`) to undo `make setup`: remove the worker MCP Compose project, run `make nomad-down` (deletes cluster and registry volumes) and delete workspace runtime state and the dev database. Keeps `.harness/credentials`. Then run `make setup SETUP_ARGS=--replace`. |
+| `make setup` | Run `python infra/setup.py` after `make install`; pass options with `SETUP_ARGS`, e.g. `make setup SETUP_ARGS="--worker codex"`. Prepare local workers for a workspace: Nomad, worker images and worker MCP (via `infra/worker/compose.yaml`), runtime files and the `planner` operator. See [worker setup](docs/worker-handoff.md#set-up-a-local-worker-runtime). |
+| `make reset-full-env` | Run `python infra/reset_env.py` (options via `RESET_ARGS`, e.g. `--workspace DIR`) to undo `make setup`: remove the worker MCP Compose project, run `make nomad-down` (deletes cluster and registry volumes) and delete workspace runtime state and the dev database. Keeps `.harness/credentials`. Then run `make setup SETUP_ARGS=--replace`. |
 | `make codebase-memory-setup` | Install the optional [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) developer tool into `.harness/codebase-memory`. Requires network access. |
 | `make codebase-memory-run` | Run its local MCP server over stdio; configure a development MCP client to run `make -s -C /path/to/harness codebase-memory-run`. The tool keeps its index in its own user cache. It is separate from the operator. |
 | `make api` | Run FastAPI on `127.0.0.1:8000`. |
@@ -91,7 +91,7 @@ Variables: `UV` (default `uv`), `WORKER_IMAGE` (default `harness-worker:slice10`
 | `make kiro-clean` | Install dependencies, delete the dev database, register `planner` in a fresh database and launch Kiro with the local MCP config. |
 | `make test` | Run offline package tests, including the installed API wheel and worker entrypoints. |
 | `make test-nomad` | Start/reuse the local cluster and test deterministic workloads through `NomadBackend`. |
-| `make worker-image [WORKER_IMAGE=TAG]` | Build the Codex image from `workers/Dockerfile`. [Both worker builds](docs/worker-handoff.md#build-worker-images) |
+| `make worker-image [WORKER_IMAGE=TAG]` | Build the Codex image from `infra/worker/Dockerfile.codex`. [Both worker builds](docs/worker-handoff.md#build-worker-images) |
 | `make nomad-server`, `make nomad-agent` | Start the local server, then the Docker-capable host client. |
 | `make nomad-up` | Start both cluster components. [Prerequisites](docs/local-nomad.md) |
 | `make nomad-down` | Stop this checkout's client and remove its Compose server **and data volume**, discarding local Nomad state. |

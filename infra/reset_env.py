@@ -1,7 +1,7 @@
-"""Undo setup.py: remove the worker MCP project, tear down local Nomad and delete workspace state.
+"""Undo infra/setup.py: remove the worker MCP project, tear down local Nomad and delete workspace state.
 
-Keeps .harness/credentials so setup.py --replace can check or rotate saved keys.
-Run from the Harness checkout: python reset_env.py [--workspace DIR]
+Keeps .harness/credentials so infra/setup.py --replace can check or rotate saved keys.
+Run from the Harness checkout: python infra/reset_env.py [--workspace DIR]
 """
 
 import argparse
@@ -29,7 +29,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     workspace = parser.parse_args().workspace.resolve()
-    checkout = Path(__file__).resolve().parent
+    checkout = Path(__file__).resolve().parents[1]
 
     compose, env = worker_compose(workspace)
     print(f"Harness reset\n  {workspace}", file=sys.stderr)

@@ -7,15 +7,15 @@ owner/operator decisions. Run `make install` before using the public Python API.
 
 ## Set up a local worker runtime
 
-On Linux with Docker and a systemd user session, `KIRO_API_KEY=... python setup.py`
+On Linux with Docker and a systemd user session, `KIRO_API_KEY=... make setup`
 (or `OPENAI_API_KEY` with `--worker codex`) starts local Nomad and its registry, builds both
 worker images, starts the worker MCP, writes the runtime and options files
 under `.harness/`, and registers the `planner` operator. The worker images and the
 worker MCP are defined in [infra/worker/compose.yaml](../infra/worker/compose.yaml).
 That file uses one Compose project per workspace, `harness-worker-<key>`; read its logs with
 `docker compose -p harness-worker-<key> logs mcp`. The MCP container mounts the
-workspace at its host path. Code changes take effect on the next setup run. Add `--workspace DIR`,
-`--model` with `--effort`, or `--replace` to rotate saved keys or configuration.
+workspace at its host path. Code changes take effect on the next setup run.
+Pass options through `SETUP_ARGS`: `--workspace DIR`, `--model` with `--effort`, or `--replace` to rotate saved keys or configuration.
 The manual steps below do the same by hand.
 
 On Linux, build the selected worker image and make its digest-pinned
@@ -52,11 +52,11 @@ Build either image from the repository root:
 
 ```sh
 make worker-image WORKER_IMAGE=harness-codex-worker:local
-docker build --provenance=false --tag harness-kiro-worker:local --file workers/Dockerfile.Kiro .
+docker build --provenance=false --tag harness-kiro-worker:local --file infra/worker/Dockerfile.kiro .
 ```
 
-Both pin their base images and run `harness-worker run --attempt-id ID` from
-`workers/`. Codex runs as `codex`; Kiro runs as `agent`. The prepared runtime
+Their sources are in `infra/worker/`. Both pin their base images and run
+`harness-worker run --attempt-id ID`. Codex runs as `codex`; Kiro runs as `agent`. The prepared runtime
 supplies the actual numeric task UID:GID. Use a digest-pinned image for submission.
 Image builds start no AI sessions. See [local Nomad](local-nomad.md) for cluster
 prerequisites and the destructive effect of cluster teardown.
