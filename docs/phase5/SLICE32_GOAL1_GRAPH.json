@@ -1,0 +1,3765 @@
+{
+  "goal_id": 1,
+  "current_revision": 1,
+  "status": "completed",
+  "depth_limit": 3,
+  "nodes": [
+    {
+      "id": "grant:worker:1",
+      "type": "grant",
+      "label": "worker grant 1",
+      "at": null,
+      "data": {
+        "kind": "worker",
+        "id": 1
+      }
+    },
+    {
+      "id": "grant:worker:2",
+      "type": "grant",
+      "label": "worker grant 2",
+      "at": null,
+      "data": {
+        "kind": "worker",
+        "id": 2
+      }
+    },
+    {
+      "id": "grant:worker:3",
+      "type": "grant",
+      "label": "worker grant 3",
+      "at": null,
+      "data": {
+        "kind": "worker",
+        "id": 3
+      }
+    },
+    {
+      "id": "operator:1",
+      "type": "operator",
+      "label": "planner",
+      "at": null,
+      "data": {
+        "id": 1,
+        "name": "planner"
+      }
+    },
+    {
+      "id": "skill:chess-rules:1",
+      "type": "skill",
+      "label": "chess-rules r1",
+      "at": null,
+      "data": {
+        "id": "chess-rules",
+        "revision": 1
+      }
+    },
+    {
+      "id": "skill:go-testing:1",
+      "type": "skill",
+      "label": "go-testing r1",
+      "at": null,
+      "data": {
+        "id": "go-testing",
+        "revision": 1
+      }
+    },
+    {
+      "id": "skill:goal-planning:3",
+      "type": "skill",
+      "label": "goal-planning r3",
+      "at": null,
+      "data": {
+        "id": "goal-planning",
+        "revision": 3
+      }
+    },
+    {
+      "id": "skill:ponytail:1",
+      "type": "skill",
+      "label": "ponytail r1",
+      "at": null,
+      "data": {
+        "id": "ponytail",
+        "revision": 1
+      }
+    },
+    {
+      "id": "skill:worker-handoff:1",
+      "type": "skill",
+      "label": "worker-handoff r1",
+      "at": null,
+      "data": {
+        "id": "worker-handoff",
+        "revision": 1
+      }
+    },
+    {
+      "id": "run:1",
+      "type": "run",
+      "label": "Run 1",
+      "at": "2026-12-01 09:21:00.691409",
+      "data": {
+        "id": 1,
+        "owner_user_id": 1,
+        "mode": "delegated",
+        "operator_id": 1,
+        "completion_grant_id": null,
+        "delegation_grant_id": null,
+        "launch_grant_id": null,
+        "granted_goal_id": null,
+        "definition_grant": null,
+        "started_at": "2026-12-01 09:21:00.691409",
+        "finished_at": null,
+        "outcome": "unfinished"
+      }
+    },
+    {
+      "id": "call:1:1",
+      "type": "call",
+      "label": "list_skills",
+      "at": "2026-12-01 09:23:22.823415",
+      "data": {
+        "run_id": 1,
+        "sequence": 1,
+        "tool": "list_skills",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": [
+          {
+            "id": "chess-rules",
+            "revision": 1
+          },
+          {
+            "id": "go-testing",
+            "revision": 1
+          },
+          {
+            "id": "goal-planning",
+            "revision": 3
+          },
+          {
+            "id": "worker-handoff",
+            "revision": 1
+          }
+        ],
+        "started_at": "2026-12-01 09:23:22.823415",
+        "finished_at": "2026-12-01 09:23:22.832215",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:1:2",
+      "type": "call",
+      "label": "read_skill",
+      "at": "2026-12-01 09:23:25.163024",
+      "data": {
+        "run_id": 1,
+        "sequence": 2,
+        "tool": "read_skill",
+        "target_goal_id": null,
+        "target_revision": 3,
+        "target_run_id": null,
+        "target_skill_id": "goal-planning",
+        "returned_skills": [
+          {
+            "id": "goal-planning",
+            "revision": 3
+          }
+        ],
+        "started_at": "2026-12-01 09:23:25.163024",
+        "finished_at": "2026-12-01 09:23:25.170449",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:1:3",
+      "type": "call",
+      "label": "list_goals",
+      "at": "2026-12-01 09:23:30.535870",
+      "data": {
+        "run_id": 1,
+        "sequence": 3,
+        "tool": "list_goals",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:23:30.535870",
+        "finished_at": "2026-12-01 09:23:30.551205",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": [],
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:1:4",
+      "type": "call",
+      "label": "create_goal",
+      "at": "2026-12-01 09:23:37.289331",
+      "data": {
+        "run_id": 1,
+        "sequence": 4,
+        "tool": "create_goal",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:23:37.289331",
+        "finished_at": "2026-12-01 09:23:37.300429",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": {
+          "goal_id": 1,
+          "revision": 1
+        },
+        "retrieved_revision": null,
+        "returned_goals": [
+          {
+            "goal_id": 1,
+            "revision": 1,
+            "status": "draft",
+            "observation_ids": [],
+            "decision": null
+          }
+        ],
+        "returned_history": null
+      }
+    },
+    {
+      "id": "goal:1",
+      "type": "goal",
+      "label": "File permission watchdog with health and metrics endpoints",
+      "at": "2026-12-01 09:23:37.295202",
+      "data": {
+        "id": 1,
+        "status": "completed",
+        "title": "File permission watchdog with health and metrics endpoints",
+        "revision": 1,
+        "operator": null,
+        "target_distinct_dates": null,
+        "window_start": null,
+        "desired_outcome": "A Python script that takes a filename as an argument, keeps the file at mode 600 (restoring it whenever it changes), and exposes HTTP /healthz and /metrics endpoints so the service and the file's permission history can be monitored.",
+        "duration": "one_time",
+        "duration_days": null,
+        "assessment_type": "objective",
+        "success_criteria": "1) Running `python <script> <filename>` starts a long-running process and fails with a clear error if the argument is missing or the file does not exist. 2) On start and on a recurring check, the file's mode is verified to be 600; if it differs, it is reset to 600 and the correction is counted. 3) GET /healthz returns HTTP 200 while the service is running. 4) GET /metrics returns Prometheus text format including: whether the file currently has mode 600 (gauge 0/1), the current mode, total number of checks, total number of corrections (counter), and the Unix timestamp of the last correction, so changes can be tracked over time. 5) Changing the file's mode (e.g. `chmod 644`) results in it being restored to 600 within one check interval, and /metrics shows the correction counter increased. 6) Uses only the Python standard library; a small test or self-check demonstrates items 2 and 5.",
+        "measurement_plan": "Run the script against a temp file, curl /healthz and /metrics, chmod the file to 644, wait one interval, confirm `stat` shows 600 and the corrections counter incremented.",
+        "parent_goal_id": null,
+        "completion": {
+          "event_id": 4,
+          "goal_id": 1,
+          "revision": 1,
+          "evidence_ids": [
+            3
+          ],
+          "recorded_at": "2026-12-01 10:08:01.004789",
+          "completion_grant_id": null,
+          "recorded_by_operator_id": 1,
+          "rationale": "Artifact 3 (sha256 bde0e8d1…) meets success criteria 1-6 on static review (evidence 3). The owner directed completion. Not verified by execution: the measurement plan and --selftest were not run. Known follow-ups: self-test timing margin, and a chmod failure would stop the watcher silently."
+        },
+        "depth": 0,
+        "children_truncated": false
+      }
+    },
+    {
+      "id": "revision:1:1",
+      "type": "revision",
+      "label": "Revision 1",
+      "at": "2026-12-01 09:23:37.295202",
+      "data": {
+        "created_at": "2026-12-01 09:23:37.295202",
+        "target_distinct_dates": null,
+        "window_start": null,
+        "desired_outcome": "A Python script that takes a filename as an argument, keeps the file at mode 600 (restoring it whenever it changes), and exposes HTTP /healthz and /metrics endpoints so the service and the file's permission history can be monitored.",
+        "duration": "one_time",
+        "duration_days": null,
+        "assessment_type": "objective",
+        "success_criteria": "1) Running `python <script> <filename>` starts a long-running process and fails with a clear error if the argument is missing or the file does not exist. 2) On start and on a recurring check, the file's mode is verified to be 600; if it differs, it is reset to 600 and the correction is counted. 3) GET /healthz returns HTTP 200 while the service is running. 4) GET /metrics returns Prometheus text format including: whether the file currently has mode 600 (gauge 0/1), the current mode, total number of checks, total number of corrections (counter), and the Unix timestamp of the last correction, so changes can be tracked over time. 5) Changing the file's mode (e.g. `chmod 644`) results in it being restored to 600 within one check interval, and /metrics shows the correction counter increased. 6) Uses only the Python standard library; a small test or self-check demonstrates items 2 and 5.",
+        "measurement_plan": "Run the script against a temp file, curl /healthz and /metrics, chmod the file to 644, wait one interval, confirm `stat` shows 600 and the corrections counter incremented.",
+        "revision": 1,
+        "title": "File permission watchdog with health and metrics endpoints"
+      }
+    },
+    {
+      "id": "call:1:5",
+      "type": "call",
+      "label": "get_goal_work",
+      "at": "2026-12-01 09:23:52.560019",
+      "data": {
+        "run_id": 1,
+        "sequence": 5,
+        "tool": "get_goal_work",
+        "work_read": {
+          "current_revision": 1,
+          "goal_id": 1,
+          "items": []
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": null,
+        "resolved_attempt_id": null,
+        "target_goal_id": 1,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:23:52.560019",
+        "finished_at": "2026-12-01 09:23:52.585306",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:1:6",
+      "type": "call",
+      "label": "get_worker_options",
+      "at": "2026-12-01 09:23:53.378036",
+      "data": {
+        "run_id": 1,
+        "sequence": 6,
+        "tool": "get_worker_options",
+        "work_read": {
+          "message": null,
+          "options": {
+            "defaults": {
+              "effort": "low",
+              "model": "claude-sonnet-4.6"
+            },
+            "image": "127.0.0.1:14652/harness-kiro-worker@sha256:0ffc44641be9d3450239a9631205a85c474ce2052c916d6bc169b59994d96ec1",
+            "models": [
+              {
+                "efforts": [
+                  "high",
+                  "low",
+                  "max",
+                  "medium"
+                ],
+                "id": "claude-sonnet-4.6"
+              },
+              {
+                "efforts": [
+                  "high",
+                  "low",
+                  "max",
+                  "medium"
+                ],
+                "id": "claude-opus-4.6"
+              },
+              {
+                "efforts": [
+                  "high",
+                  "low",
+                  "max",
+                  "medium",
+                  "xhigh"
+                ],
+                "id": "claude-opus-4.7"
+              },
+              {
+                "efforts": [
+                  "high",
+                  "low",
+                  "max",
+                  "medium",
+                  "xhigh"
+                ],
+                "id": "claude-opus-4.8"
+              }
+            ],
+            "observed_at": "2026-11-30T16:48:56.510289+00:00",
+            "source": "kiro-cli 3.7.0 worker-catalog",
+            "worker": "kiro"
+          },
+          "status": "available"
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": null,
+        "resolved_attempt_id": null,
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:23:53.378036",
+        "finished_at": "2026-12-01 09:23:53.392862",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:1:7",
+      "type": "call",
+      "label": "delegate_work",
+      "at": "2026-12-01 09:24:02.648800",
+      "data": {
+        "run_id": 1,
+        "sequence": 7,
+        "tool": "delegate_work",
+        "target_goal_id": 1,
+        "target_revision": 1,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:24:02.648800",
+        "finished_at": "2026-12-01 09:24:02.654412",
+        "outcome": "denied",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "committed_work_item_id": null,
+        "retrieved_work_item_id": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:1:8",
+      "type": "call",
+      "label": "delegate_work",
+      "at": "2026-12-01 09:24:08.264676",
+      "data": {
+        "run_id": 1,
+        "sequence": 8,
+        "tool": "delegate_work",
+        "target_goal_id": 1,
+        "target_revision": 1,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:24:08.264676",
+        "finished_at": "2026-12-01 09:24:08.277561",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "committed_work_item_id": 1,
+        "retrieved_work_item_id": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "work_item:1",
+      "type": "work_item",
+      "label": "Work item 1",
+      "at": "2026-12-01 09:24:08.269877",
+      "data": {
+        "id": 1,
+        "goal_id": 1,
+        "goal_revision": 1,
+        "operator_id": 1,
+        "brief": "Create a single new file `perm_watchdog.py` (Python 3, standard library only) and submit it for review.\n\nBehavior:\n- Usage: `python perm_watchdog.py <filename> [--port 8000] [--interval 5]`. Missing argument or nonexistent file -> clear error message on stderr and non-zero exit.\n- A background thread checks the file's mode (stat & 0o777) at startup and then every interval. If it is not 0o600, chmod it to 0o600, log the correction, and count it.\n- HTTP server (http.server, threaded) exposes:\n  - GET /healthz -> 200 'ok' while the service runs.\n  - GET /metrics -> Prometheus text format with HELP/TYPE lines, all prefixed `permwatch_`: file_mode_correct (gauge, 1 if the mode observed at the latest check was already 600, else 0), file_mode_current (gauge, observed mode as the octal digits read as decimal, e.g. 644 -> 644), checks_total (counter), corrections_total (counter), last_correction_timestamp_seconds (gauge, 0 if none), file_missing (gauge, 1 if the file disappeared; do not crash).\n  - Any other path -> 404.\n- Shared state is protected by a lock. Handle SIGINT/SIGTERM with a clean shutdown.\n- Include a small self-check: `test_perm_watchdog.py` using unittest that creates a temp file, chmods it to 644, runs one check, asserts the mode is 600 and corrections_total == 1, and asserts /healthz returns 200 and /metrics contains the expected metric names. Submit both files if the task allows more than one; otherwise embed the test as a `--selftest` flag in perm_watchdog.py.\n\nKeep it simple; no extra features beyond the above.",
+        "skills": [],
+        "created_at": "2026-12-01 09:24:08.269877",
+        "source_path": null,
+        "base_sha": null,
+        "committing_call": {
+          "run_id": 1,
+          "sequence": 8
+        },
+        "delegation_grant_id": null
+      }
+    },
+    {
+      "id": "call:1:9",
+      "type": "call",
+      "label": "prepare_attempt",
+      "at": "2026-12-01 09:24:11.809286",
+      "data": {
+        "run_id": 1,
+        "sequence": 9,
+        "tool": "prepare_attempt",
+        "target_work_item_id": 1,
+        "prepared_attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:24:11.809286",
+        "finished_at": "2026-12-01 09:24:32.657923",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "type": "attempt",
+      "label": "harness-84d111043c5e455f88314abb46a07b11",
+      "at": "2026-12-01 09:24:11.818175",
+      "data": {
+        "id": "harness-84d111043c5e455f88314abb46a07b11",
+        "work_item_id": 1,
+        "created_at": "2026-12-01 09:24:11.818175",
+        "preparation": {
+          "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+          "work_item_id": 1,
+          "operator_id": 1,
+          "worker": "kiro",
+          "model": "claude-sonnet-4.6",
+          "effort": "low",
+          "originating_call": {
+            "run_id": 1,
+            "sequence": 9
+          },
+          "ready_at": "2026-12-01 09:24:32.647235",
+          "ready_call": {
+            "run_id": 1,
+            "sequence": 9
+          }
+        }
+      }
+    },
+    {
+      "id": "call:1:10",
+      "type": "call",
+      "label": "launch_attempt",
+      "at": "2026-12-01 09:24:34.890856",
+      "data": {
+        "run_id": 1,
+        "sequence": 10,
+        "tool": "launch_attempt",
+        "target_attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+        "resolved_attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+        "launch_grant_id": null,
+        "launch": {
+          "launch": {
+            "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+            "nomad_address": "http://127.0.0.1:14646",
+            "job_id": "harness-84d111043c5e455f88314abb46a07b11",
+            "grant_id": null,
+            "operator_id": 1,
+            "originating_call": {
+              "run_id": 1,
+              "sequence": 10
+            },
+            "admitted_at": "2026-12-01 09:24:34.899197",
+            "outcome": "confirmed",
+            "finalized_at": "2026-12-01 09:24:34.911528"
+          },
+          "inspection": null,
+          "recovered": false
+        },
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:24:34.890856",
+        "finished_at": "2026-12-01 09:24:34.926158",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "launch:harness-84d111043c5e455f88314abb46a07b11",
+      "type": "launch",
+      "label": "confirmed",
+      "at": "2026-12-01 09:24:34.899197",
+      "data": {
+        "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+        "nomad_address": "http://127.0.0.1:14646",
+        "job_id": "harness-84d111043c5e455f88314abb46a07b11",
+        "grant_id": null,
+        "operator_id": 1,
+        "originating_call": {
+          "run_id": 1,
+          "sequence": 10
+        },
+        "admitted_at": "2026-12-01 09:24:34.899197",
+        "outcome": "confirmed",
+        "finalized_at": "2026-12-01 09:24:34.911528"
+      }
+    },
+    {
+      "id": "worker_call:harness-84d111043c5e455f88314abb46a07b11:1",
+      "type": "worker_call",
+      "label": "tools/list",
+      "at": "2026-12-01 09:24:44.134462",
+      "data": {
+        "tool": "tools/list",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:24:44.134462",
+        "finished_at": "2026-12-01 09:24:44.135588",
+        "artifact_id": null
+      }
+    },
+    {
+      "id": "worker_call:harness-84d111043c5e455f88314abb46a07b11:2",
+      "type": "worker_call",
+      "label": "get_work_brief",
+      "at": "2026-12-01 09:24:48.511454",
+      "data": {
+        "tool": "get_work_brief",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:24:48.511454",
+        "finished_at": "2026-12-01 09:24:48.515286",
+        "artifact_id": null
+      }
+    },
+    {
+      "id": "worker_call:harness-84d111043c5e455f88314abb46a07b11:3",
+      "type": "worker_call",
+      "label": "submit_work_result",
+      "at": "2026-12-01 09:25:21.766699",
+      "data": {
+        "tool": "submit_work_result",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:25:21.766699",
+        "finished_at": "2026-12-01 09:25:21.767911",
+        "artifact_id": 1
+      }
+    },
+    {
+      "id": "artifact:1",
+      "type": "artifact",
+      "label": "perm_watchdog.py",
+      "at": "2026-12-01 09:25:21.767531",
+      "data": {
+        "id": 1,
+        "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+        "work_item_id": 1,
+        "goal_id": 1,
+        "goal_revision": 1,
+        "operator_id": 1,
+        "grant_id": 1,
+        "relative_path": "perm_watchdog.py",
+        "sha256": "9c3dcc2f58ce6720e527391b0f1300ace4fa55d7052a825d02d5ca7c9abb7552",
+        "size_bytes": 7900,
+        "base_sha": null,
+        "created_at": "2026-12-01 09:25:21.767531"
+      }
+    },
+    {
+      "id": "worker_call:harness-84d111043c5e455f88314abb46a07b11:4",
+      "type": "worker_call",
+      "label": "submit_work_result",
+      "at": "2026-12-01 09:25:23.067599",
+      "data": {
+        "tool": "submit_work_result",
+        "outcome": "denied",
+        "started_at": "2026-12-01 09:25:23.067599",
+        "finished_at": "2026-12-01 09:25:23.068548",
+        "artifact_id": null
+      }
+    },
+    {
+      "id": "call:1:11",
+      "type": "call",
+      "label": "get_goal_work",
+      "at": "2026-12-01 09:28:43.010986",
+      "data": {
+        "run_id": 1,
+        "sequence": 11,
+        "tool": "get_goal_work",
+        "work_read": {
+          "current_revision": 1,
+          "goal_id": 1,
+          "items": [
+            {
+              "attempts": [
+                {
+                  "artifact": {
+                    "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+                    "base_sha": null,
+                    "created_at": "2026-12-01 09:25:21.767531",
+                    "goal_id": 1,
+                    "goal_revision": 1,
+                    "grant_id": 1,
+                    "id": 1,
+                    "operator_id": 1,
+                    "relative_path": "perm_watchdog.py",
+                    "sha256": "9c3dcc2f58ce6720e527391b0f1300ace4fa55d7052a825d02d5ca7c9abb7552",
+                    "size_bytes": 7900,
+                    "work_item_id": 1
+                  },
+                  "created_at": "2026-12-01 09:24:11.818175",
+                  "id": "harness-84d111043c5e455f88314abb46a07b11",
+                  "launch": {
+                    "admitted_at": "2026-12-01 09:24:34.899197",
+                    "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+                    "finalized_at": "2026-12-01 09:24:34.911528",
+                    "grant_id": null,
+                    "job_id": "harness-84d111043c5e455f88314abb46a07b11",
+                    "nomad_address": "http://127.0.0.1:14646",
+                    "operator_id": 1,
+                    "originating_call": {
+                      "run_id": 1,
+                      "sequence": 10
+                    },
+                    "outcome": "confirmed"
+                  },
+                  "preparation": {
+                    "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+                    "effort": "low",
+                    "model": "claude-sonnet-4.6",
+                    "operator_id": 1,
+                    "originating_call": {
+                      "run_id": 1,
+                      "sequence": 9
+                    },
+                    "ready_at": "2026-12-01 09:24:32.647235",
+                    "ready_call": {
+                      "run_id": 1,
+                      "sequence": 9
+                    },
+                    "work_item_id": 1,
+                    "worker": "kiro"
+                  },
+                  "work_item_id": 1
+                }
+              ],
+              "base_sha": null,
+              "brief": "Create a single new file `perm_watchdog.py` (Python 3, standard library only) and submit it for review.\n\nBehavior:\n- Usage: `python perm_watchdog.py <filename> [--port 8000] [--interval 5]`. Missing argument or nonexistent file -> clear error message on stderr and non-zero exit.\n- A background thread checks the file's mode (stat & 0o777) at startup and then every interval. If it is not 0o600, chmod it to 0o600, log the correction, and count it.\n- HTTP server (http.server, threaded) exposes:\n  - GET /healthz -> 200 'ok' while the service runs.\n  - GET /metrics -> Prometheus text format with HELP/TYPE lines, all prefixed `permwatch_`: file_mode_correct (gauge, 1 if the mode observed at the latest check was already 600, else 0), file_mode_current (gauge, observed mode as the octal digits read as decimal, e.g. 644 -> 644), checks_total (counter), corrections_total (counter), last_correction_timestamp_seconds (gauge, 0 if none), file_missing (gauge, 1 if the file disappeared; do not crash).\n  - Any other path -> 404.\n- Shared state is protected by a lock. Handle SIGINT/SIGTERM with a clean shutdown.\n- Include a small self-check: `test_perm_watchdog.py` using unittest that creates a temp file, chmods it to 644, runs one check, asserts the mode is 600 and corrections_total == 1, and asserts /healthz returns 200 and /metrics contains the expected metric names. Submit both files if the task allows more than one; otherwise embed the test as a `--selftest` flag in perm_watchdog.py.\n\nKeep it simple; no extra features beyond the above.",
+              "committing_call": {
+                "run_id": 1,
+                "sequence": 8
+              },
+              "created_at": "2026-12-01 09:24:08.269877",
+              "delegation_grant_id": null,
+              "goal_id": 1,
+              "goal_revision": 1,
+              "id": 1,
+              "operator_id": 1,
+              "skills": [],
+              "source_path": null
+            }
+          ]
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": null,
+        "resolved_attempt_id": null,
+        "target_goal_id": 1,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:28:43.010986",
+        "finished_at": "2026-12-01 09:28:43.039405",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:1:12",
+      "type": "call",
+      "label": "read_work_artifact",
+      "at": "2026-12-01 09:28:48.209015",
+      "data": {
+        "run_id": 1,
+        "sequence": 12,
+        "tool": "read_work_artifact",
+        "work_read": {
+          "artifact": {
+            "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+            "base_sha": null,
+            "created_at": "2026-12-01 09:25:21.767531",
+            "goal_id": 1,
+            "goal_revision": 1,
+            "grant_id": 1,
+            "id": 1,
+            "operator_id": 1,
+            "relative_path": "perm_watchdog.py",
+            "sha256": "9c3dcc2f58ce6720e527391b0f1300ace4fa55d7052a825d02d5ca7c9abb7552",
+            "size_bytes": 7900,
+            "work_item_id": 1
+          },
+          "bytes_returned": 7900,
+          "content_status": "available",
+          "encoding": "utf-8"
+        },
+        "target_artifact_id": 1,
+        "resolved_artifact_id": 1,
+        "target_attempt_id": null,
+        "resolved_attempt_id": null,
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:28:48.209015",
+        "finished_at": "2026-12-01 09:28:48.223377",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:1:13",
+      "type": "call",
+      "label": "list_skills",
+      "at": "2026-12-01 09:44:03.201578",
+      "data": {
+        "run_id": 1,
+        "sequence": 13,
+        "tool": "list_skills",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": [
+          {
+            "id": "chess-rules",
+            "revision": 1
+          },
+          {
+            "id": "go-testing",
+            "revision": 1
+          },
+          {
+            "id": "goal-planning",
+            "revision": 3
+          },
+          {
+            "id": "worker-handoff",
+            "revision": 1
+          }
+        ],
+        "started_at": "2026-12-01 09:44:03.201578",
+        "finished_at": "2026-12-01 09:44:03.212412",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:1:14",
+      "type": "call",
+      "label": "delegate_work",
+      "at": "2026-12-01 09:44:14.402459",
+      "data": {
+        "run_id": 1,
+        "sequence": 14,
+        "tool": "delegate_work",
+        "target_goal_id": 1,
+        "target_revision": 1,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:44:14.402459",
+        "finished_at": "2026-12-01 09:44:14.419822",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "committed_work_item_id": 2,
+        "retrieved_work_item_id": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "work_item:2",
+      "type": "work_item",
+      "label": "Work item 2",
+      "at": "2026-12-01 09:44:14.410119",
+      "data": {
+        "id": 2,
+        "goal_id": 1,
+        "goal_revision": 1,
+        "operator_id": 1,
+        "brief": "Create ONE file, `perm_watchdog.py` (Python 3, standard library only), and submit it with submit_work_result. An attempt accepts exactly one submitted path, so do not submit anything else; the self-check lives inside this file.\n\nFirst read the Ponytail skill with read_skill(\"ponytail\", 1) and follow it (smallest complete change). If it is unavailable, continue without it.\n\nBehavior:\n- Usage: `python perm_watchdog.py <filename> [--port 8000] [--interval 5] [--bind 127.0.0.1]`. Missing argument, nonexistent file, or --interval < 1 -> clear error on stderr and non-zero exit.\n- Default bind address is 127.0.0.1, not all interfaces.\n- A background thread checks the file's mode (stat.S_IMODE) at startup and then every interval. If it is not 0o600, chmod it to 0o600, log the correction, and count it.\n- HTTP server (http.server, threaded) exposes:\n  - GET /healthz -> 200 'ok' while the service runs.\n  - GET /metrics -> Prometheus text format with HELP/TYPE lines, all prefixed `permwatch_`:\n    - file_mode_correct (gauge): 1 if the mode observed at the latest check was already 600, else 0. It must stay 0 for the check that found a wrong mode and only return to 1 on the next check that finds 600. Do not overwrite it after correcting.\n    - file_mode_current (gauge): the mode observed at the latest check, octal digits read as decimal (0o644 -> 644). Report what was observed BEFORE correction.\n    - checks_total (counter), corrections_total (counter).\n    - last_correction_timestamp_seconds (gauge, 0 if none).\n    - last_observed_bad_mode (gauge): the most recent wrong mode seen, same encoding, 0 if none, so a past change stays visible between scrapes.\n    - file_missing (gauge): 1 if the file disappeared; when missing, do not crash and set file_mode_correct to 0.\n  - Any other path -> 404.\n- Shared state is protected by a lock. SIGINT/SIGTERM shut down cleanly.\n- Self-check: `python perm_watchdog.py --selftest` (filename not required in this mode) uses a temp file and a free port to assert: chmod 644 then one check -> mode is 600, corrections_total == 1, file_mode_current == 644 and file_mode_correct == 0 in the metrics right after that check; the next check shows file_mode_correct == 1; /healthz returns 200; /metrics contains every metric name above; unknown path returns 404. Exit 0 on success, non-zero with a message on failure. Run it if your shell allows, and say in your final message whether you could.\n\nNo features beyond the above.",
+        "skills": [],
+        "created_at": "2026-12-01 09:44:14.410119",
+        "source_path": null,
+        "base_sha": null,
+        "committing_call": {
+          "run_id": 1,
+          "sequence": 14
+        },
+        "delegation_grant_id": null
+      }
+    },
+    {
+      "id": "call:1:15",
+      "type": "call",
+      "label": "prepare_attempt",
+      "at": "2026-12-01 09:44:19.601730",
+      "data": {
+        "run_id": 1,
+        "sequence": 15,
+        "tool": "prepare_attempt",
+        "target_work_item_id": 2,
+        "prepared_attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:44:19.601730",
+        "finished_at": "2026-12-01 09:44:37.016576",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "type": "attempt",
+      "label": "harness-af1be57d876c4bf781779129dadd4750",
+      "at": "2026-12-01 09:44:19.618110",
+      "data": {
+        "id": "harness-af1be57d876c4bf781779129dadd4750",
+        "work_item_id": 2,
+        "created_at": "2026-12-01 09:44:19.618110",
+        "preparation": {
+          "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+          "work_item_id": 2,
+          "operator_id": 1,
+          "worker": "kiro",
+          "model": "claude-sonnet-4.6",
+          "effort": "low",
+          "originating_call": {
+            "run_id": 1,
+            "sequence": 15
+          },
+          "ready_at": "2026-12-01 09:44:37.005950",
+          "ready_call": {
+            "run_id": 1,
+            "sequence": 15
+          }
+        }
+      }
+    },
+    {
+      "id": "call:1:16",
+      "type": "call",
+      "label": "launch_attempt",
+      "at": "2026-12-01 09:44:40.920872",
+      "data": {
+        "run_id": 1,
+        "sequence": 16,
+        "tool": "launch_attempt",
+        "target_attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "resolved_attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "launch_grant_id": null,
+        "launch": {
+          "launch": {
+            "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+            "nomad_address": "http://127.0.0.1:14646",
+            "job_id": "harness-af1be57d876c4bf781779129dadd4750",
+            "grant_id": null,
+            "operator_id": 1,
+            "originating_call": {
+              "run_id": 1,
+              "sequence": 16
+            },
+            "admitted_at": "2026-12-01 09:44:40.937239",
+            "outcome": "confirmed",
+            "finalized_at": "2026-12-01 09:44:40.952693"
+          },
+          "inspection": null,
+          "recovered": false
+        },
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:44:40.920872",
+        "finished_at": "2026-12-01 09:44:40.977147",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "launch:harness-af1be57d876c4bf781779129dadd4750",
+      "type": "launch",
+      "label": "confirmed",
+      "at": "2026-12-01 09:44:40.937239",
+      "data": {
+        "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "nomad_address": "http://127.0.0.1:14646",
+        "job_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "grant_id": null,
+        "operator_id": 1,
+        "originating_call": {
+          "run_id": 1,
+          "sequence": 16
+        },
+        "admitted_at": "2026-12-01 09:44:40.937239",
+        "outcome": "confirmed",
+        "finalized_at": "2026-12-01 09:44:40.952693"
+      }
+    },
+    {
+      "id": "worker_call:harness-af1be57d876c4bf781779129dadd4750:1",
+      "type": "worker_call",
+      "label": "tools/list",
+      "at": "2026-12-01 09:44:48.881555",
+      "data": {
+        "tool": "tools/list",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:44:48.881555",
+        "finished_at": "2026-12-01 09:44:48.882217",
+        "artifact_id": null
+      }
+    },
+    {
+      "id": "worker_call:harness-af1be57d876c4bf781779129dadd4750:2",
+      "type": "worker_call",
+      "label": "get_work_brief",
+      "at": "2026-12-01 09:44:54.656572",
+      "data": {
+        "tool": "get_work_brief",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:44:54.656572",
+        "finished_at": "2026-12-01 09:44:54.658478",
+        "artifact_id": null
+      }
+    },
+    {
+      "id": "worker_call:harness-af1be57d876c4bf781779129dadd4750:3",
+      "type": "worker_call",
+      "label": "read_skill",
+      "at": "2026-12-01 09:44:57.434275",
+      "data": {
+        "tool": "read_skill",
+        "outcome": "denied",
+        "started_at": "2026-12-01 09:44:57.434275",
+        "finished_at": "2026-12-01 09:44:57.435392",
+        "artifact_id": null
+      }
+    },
+    {
+      "id": "worker_call:harness-af1be57d876c4bf781779129dadd4750:4",
+      "type": "worker_call",
+      "label": "submit_work_result",
+      "at": "2026-12-01 09:45:38.694599",
+      "data": {
+        "tool": "submit_work_result",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:45:38.694599",
+        "finished_at": "2026-12-01 09:45:38.695671",
+        "artifact_id": 2
+      }
+    },
+    {
+      "id": "artifact:2",
+      "type": "artifact",
+      "label": "perm_watchdog.py",
+      "at": "2026-12-01 09:45:38.695334",
+      "data": {
+        "id": 2,
+        "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "work_item_id": 2,
+        "goal_id": 1,
+        "goal_revision": 1,
+        "operator_id": 1,
+        "grant_id": 2,
+        "relative_path": "perm_watchdog.py",
+        "sha256": "825cbc4428f560f47e612c163f7119e8204c440cbff1f8abba64366c1698c784",
+        "size_bytes": 12676,
+        "base_sha": null,
+        "created_at": "2026-12-01 09:45:38.695334"
+      }
+    },
+    {
+      "id": "run:2",
+      "type": "run",
+      "label": "Run 2",
+      "at": "2026-12-01 09:46:29.802050",
+      "data": {
+        "id": 2,
+        "owner_user_id": 1,
+        "mode": "delegated",
+        "operator_id": 1,
+        "completion_grant_id": null,
+        "delegation_grant_id": null,
+        "launch_grant_id": null,
+        "granted_goal_id": null,
+        "definition_grant": null,
+        "started_at": "2026-12-01 09:46:29.802050",
+        "finished_at": null,
+        "outcome": "unfinished"
+      }
+    },
+    {
+      "id": "call:2:1",
+      "type": "call",
+      "label": "get_goal_work",
+      "at": "2026-12-01 09:46:50.770345",
+      "data": {
+        "run_id": 2,
+        "sequence": 1,
+        "tool": "get_goal_work",
+        "work_read": {
+          "current_revision": 1,
+          "goal_id": 1,
+          "items": [
+            {
+              "attempts": [
+                {
+                  "artifact": {
+                    "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+                    "base_sha": null,
+                    "created_at": "2026-12-01 09:25:21.767531",
+                    "goal_id": 1,
+                    "goal_revision": 1,
+                    "grant_id": 1,
+                    "id": 1,
+                    "operator_id": 1,
+                    "relative_path": "perm_watchdog.py",
+                    "sha256": "9c3dcc2f58ce6720e527391b0f1300ace4fa55d7052a825d02d5ca7c9abb7552",
+                    "size_bytes": 7900,
+                    "work_item_id": 1
+                  },
+                  "created_at": "2026-12-01 09:24:11.818175",
+                  "id": "harness-84d111043c5e455f88314abb46a07b11",
+                  "launch": {
+                    "admitted_at": "2026-12-01 09:24:34.899197",
+                    "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+                    "finalized_at": "2026-12-01 09:24:34.911528",
+                    "grant_id": null,
+                    "job_id": "harness-84d111043c5e455f88314abb46a07b11",
+                    "nomad_address": "http://127.0.0.1:14646",
+                    "operator_id": 1,
+                    "originating_call": {
+                      "run_id": 1,
+                      "sequence": 10
+                    },
+                    "outcome": "confirmed"
+                  },
+                  "preparation": {
+                    "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+                    "effort": "low",
+                    "model": "claude-sonnet-4.6",
+                    "operator_id": 1,
+                    "originating_call": {
+                      "run_id": 1,
+                      "sequence": 9
+                    },
+                    "ready_at": "2026-12-01 09:24:32.647235",
+                    "ready_call": {
+                      "run_id": 1,
+                      "sequence": 9
+                    },
+                    "work_item_id": 1,
+                    "worker": "kiro"
+                  },
+                  "work_item_id": 1
+                }
+              ],
+              "base_sha": null,
+              "brief": "Create a single new file `perm_watchdog.py` (Python 3, standard library only) and submit it for review.\n\nBehavior:\n- Usage: `python perm_watchdog.py <filename> [--port 8000] [--interval 5]`. Missing argument or nonexistent file -> clear error message on stderr and non-zero exit.\n- A background thread checks the file's mode (stat & 0o777) at startup and then every interval. If it is not 0o600, chmod it to 0o600, log the correction, and count it.\n- HTTP server (http.server, threaded) exposes:\n  - GET /healthz -> 200 'ok' while the service runs.\n  - GET /metrics -> Prometheus text format with HELP/TYPE lines, all prefixed `permwatch_`: file_mode_correct (gauge, 1 if the mode observed at the latest check was already 600, else 0), file_mode_current (gauge, observed mode as the octal digits read as decimal, e.g. 644 -> 644), checks_total (counter), corrections_total (counter), last_correction_timestamp_seconds (gauge, 0 if none), file_missing (gauge, 1 if the file disappeared; do not crash).\n  - Any other path -> 404.\n- Shared state is protected by a lock. Handle SIGINT/SIGTERM with a clean shutdown.\n- Include a small self-check: `test_perm_watchdog.py` using unittest that creates a temp file, chmods it to 644, runs one check, asserts the mode is 600 and corrections_total == 1, and asserts /healthz returns 200 and /metrics contains the expected metric names. Submit both files if the task allows more than one; otherwise embed the test as a `--selftest` flag in perm_watchdog.py.\n\nKeep it simple; no extra features beyond the above.",
+              "committing_call": {
+                "run_id": 1,
+                "sequence": 8
+              },
+              "created_at": "2026-12-01 09:24:08.269877",
+              "delegation_grant_id": null,
+              "goal_id": 1,
+              "goal_revision": 1,
+              "id": 1,
+              "operator_id": 1,
+              "skills": [],
+              "source_path": null
+            },
+            {
+              "attempts": [
+                {
+                  "artifact": {
+                    "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+                    "base_sha": null,
+                    "created_at": "2026-12-01 09:45:38.695334",
+                    "goal_id": 1,
+                    "goal_revision": 1,
+                    "grant_id": 2,
+                    "id": 2,
+                    "operator_id": 1,
+                    "relative_path": "perm_watchdog.py",
+                    "sha256": "825cbc4428f560f47e612c163f7119e8204c440cbff1f8abba64366c1698c784",
+                    "size_bytes": 12676,
+                    "work_item_id": 2
+                  },
+                  "created_at": "2026-12-01 09:44:19.618110",
+                  "id": "harness-af1be57d876c4bf781779129dadd4750",
+                  "launch": {
+                    "admitted_at": "2026-12-01 09:44:40.937239",
+                    "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+                    "finalized_at": "2026-12-01 09:44:40.952693",
+                    "grant_id": null,
+                    "job_id": "harness-af1be57d876c4bf781779129dadd4750",
+                    "nomad_address": "http://127.0.0.1:14646",
+                    "operator_id": 1,
+                    "originating_call": {
+                      "run_id": 1,
+                      "sequence": 16
+                    },
+                    "outcome": "confirmed"
+                  },
+                  "preparation": {
+                    "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+                    "effort": "low",
+                    "model": "claude-sonnet-4.6",
+                    "operator_id": 1,
+                    "originating_call": {
+                      "run_id": 1,
+                      "sequence": 15
+                    },
+                    "ready_at": "2026-12-01 09:44:37.005950",
+                    "ready_call": {
+                      "run_id": 1,
+                      "sequence": 15
+                    },
+                    "work_item_id": 2,
+                    "worker": "kiro"
+                  },
+                  "work_item_id": 2
+                }
+              ],
+              "base_sha": null,
+              "brief": "Create ONE file, `perm_watchdog.py` (Python 3, standard library only), and submit it with submit_work_result. An attempt accepts exactly one submitted path, so do not submit anything else; the self-check lives inside this file.\n\nFirst read the Ponytail skill with read_skill(\"ponytail\", 1) and follow it (smallest complete change). If it is unavailable, continue without it.\n\nBehavior:\n- Usage: `python perm_watchdog.py <filename> [--port 8000] [--interval 5] [--bind 127.0.0.1]`. Missing argument, nonexistent file, or --interval < 1 -> clear error on stderr and non-zero exit.\n- Default bind address is 127.0.0.1, not all interfaces.\n- A background thread checks the file's mode (stat.S_IMODE) at startup and then every interval. If it is not 0o600, chmod it to 0o600, log the correction, and count it.\n- HTTP server (http.server, threaded) exposes:\n  - GET /healthz -> 200 'ok' while the service runs.\n  - GET /metrics -> Prometheus text format with HELP/TYPE lines, all prefixed `permwatch_`:\n    - file_mode_correct (gauge): 1 if the mode observed at the latest check was already 600, else 0. It must stay 0 for the check that found a wrong mode and only return to 1 on the next check that finds 600. Do not overwrite it after correcting.\n    - file_mode_current (gauge): the mode observed at the latest check, octal digits read as decimal (0o644 -> 644). Report what was observed BEFORE correction.\n    - checks_total (counter), corrections_total (counter).\n    - last_correction_timestamp_seconds (gauge, 0 if none).\n    - last_observed_bad_mode (gauge): the most recent wrong mode seen, same encoding, 0 if none, so a past change stays visible between scrapes.\n    - file_missing (gauge): 1 if the file disappeared; when missing, do not crash and set file_mode_correct to 0.\n  - Any other path -> 404.\n- Shared state is protected by a lock. SIGINT/SIGTERM shut down cleanly.\n- Self-check: `python perm_watchdog.py --selftest` (filename not required in this mode) uses a temp file and a free port to assert: chmod 644 then one check -> mode is 600, corrections_total == 1, file_mode_current == 644 and file_mode_correct == 0 in the metrics right after that check; the next check shows file_mode_correct == 1; /healthz returns 200; /metrics contains every metric name above; unknown path returns 404. Exit 0 on success, non-zero with a message on failure. Run it if your shell allows, and say in your final message whether you could.\n\nNo features beyond the above.",
+              "committing_call": {
+                "run_id": 1,
+                "sequence": 14
+              },
+              "created_at": "2026-12-01 09:44:14.410119",
+              "delegation_grant_id": null,
+              "goal_id": 1,
+              "goal_revision": 1,
+              "id": 2,
+              "operator_id": 1,
+              "skills": [],
+              "source_path": null
+            }
+          ]
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": null,
+        "resolved_attempt_id": null,
+        "target_goal_id": 1,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:46:50.770345",
+        "finished_at": "2026-12-01 09:46:50.796100",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:2:2",
+      "type": "call",
+      "label": "read_work_artifact",
+      "at": "2026-12-01 09:46:56.851994",
+      "data": {
+        "run_id": 2,
+        "sequence": 2,
+        "tool": "read_work_artifact",
+        "work_read": {
+          "artifact": {
+            "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+            "base_sha": null,
+            "created_at": "2026-12-01 09:45:38.695334",
+            "goal_id": 1,
+            "goal_revision": 1,
+            "grant_id": 2,
+            "id": 2,
+            "operator_id": 1,
+            "relative_path": "perm_watchdog.py",
+            "sha256": "825cbc4428f560f47e612c163f7119e8204c440cbff1f8abba64366c1698c784",
+            "size_bytes": 12676,
+            "work_item_id": 2
+          },
+          "bytes_returned": 12676,
+          "content_status": "available",
+          "encoding": "utf-8"
+        },
+        "target_artifact_id": 2,
+        "resolved_artifact_id": 2,
+        "target_attempt_id": null,
+        "resolved_attempt_id": null,
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:46:56.851994",
+        "finished_at": "2026-12-01 09:46:56.866058",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:2:3",
+      "type": "call",
+      "label": "inspect_attempt_execution",
+      "at": "2026-12-01 09:47:29.459755",
+      "data": {
+        "run_id": 2,
+        "sequence": 3,
+        "tool": "inspect_attempt_execution",
+        "work_read": {
+          "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+          "inspection": {
+            "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+            "availability": "observed",
+            "binding": {
+              "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+              "bound_at": "2026-12-01 09:44:19.618507",
+              "job_id": "harness-af1be57d876c4bf781779129dadd4750",
+              "nomad_address": "http://127.0.0.1:14646"
+            },
+            "error": null,
+            "status": {
+              "allocation_id": "389d67b5-701b-9d81-f9c3-7df9a8e62ca3",
+              "exit_code": 0,
+              "job_id": "harness-af1be57d876c4bf781779129dadd4750",
+              "replacement_allocation_ids": [],
+              "state": "succeeded"
+            }
+          },
+          "launch": {
+            "admitted_at": "2026-12-01 09:44:40.937239",
+            "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+            "finalized_at": "2026-12-01 09:44:40.952693",
+            "grant_id": null,
+            "job_id": "harness-af1be57d876c4bf781779129dadd4750",
+            "nomad_address": "http://127.0.0.1:14646",
+            "operator_id": 1,
+            "originating_call": {
+              "run_id": 1,
+              "sequence": 16
+            },
+            "outcome": "confirmed"
+          },
+          "observed_at": "2026-12-01 09:47:29.483362"
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "resolved_attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:47:29.459755",
+        "finished_at": "2026-12-01 09:47:29.497850",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "execution:2:3",
+      "type": "execution",
+      "label": "succeeded",
+      "at": "2026-12-01 09:47:29.483362",
+      "data": {
+        "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "observed_at": "2026-12-01 09:47:29.483362",
+        "inspection": {
+          "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+          "availability": "observed",
+          "binding": {
+            "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+            "bound_at": "2026-12-01 09:44:19.618507",
+            "job_id": "harness-af1be57d876c4bf781779129dadd4750",
+            "nomad_address": "http://127.0.0.1:14646"
+          },
+          "error": null,
+          "status": {
+            "allocation_id": "389d67b5-701b-9d81-f9c3-7df9a8e62ca3",
+            "exit_code": 0,
+            "job_id": "harness-af1be57d876c4bf781779129dadd4750",
+            "replacement_allocation_ids": [],
+            "state": "succeeded"
+          }
+        },
+        "call": {
+          "run_id": 2,
+          "sequence": 3
+        }
+      }
+    },
+    {
+      "id": "call:2:4",
+      "type": "call",
+      "label": "read_skill",
+      "at": "2026-12-01 09:48:44.841336",
+      "data": {
+        "run_id": 2,
+        "sequence": 4,
+        "tool": "read_skill",
+        "target_goal_id": null,
+        "target_revision": 1,
+        "target_run_id": null,
+        "target_skill_id": "ponytail",
+        "returned_skills": [
+          {
+            "id": "ponytail",
+            "revision": 1
+          }
+        ],
+        "started_at": "2026-12-01 09:48:44.841336",
+        "finished_at": "2026-12-01 09:48:44.848885",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:2:5",
+      "type": "call",
+      "label": "list_worker_calls",
+      "at": "2026-12-01 09:49:27.213169",
+      "data": {
+        "run_id": 2,
+        "sequence": 5,
+        "tool": "list_worker_calls",
+        "work_read": {
+          "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+          "calls": [
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:44:48.882217",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:44:48.881555",
+              "tool": "tools/list"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:44:54.658478",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:44:54.656572",
+              "tool": "get_work_brief"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:44:57.435392",
+              "outcome": "denied",
+              "started_at": "2026-12-01 09:44:57.434275",
+              "tool": "read_skill"
+            },
+            {
+              "artifact_id": 2,
+              "finished_at": "2026-12-01 09:45:38.695671",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:45:38.694599",
+              "tool": "submit_work_result"
+            }
+          ]
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "resolved_attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:49:27.213169",
+        "finished_at": "2026-12-01 09:49:27.231515",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:2:6",
+      "type": "call",
+      "label": "prepare_attempt",
+      "at": "2026-12-01 09:50:40.200932",
+      "data": {
+        "run_id": 2,
+        "sequence": 6,
+        "tool": "prepare_attempt",
+        "target_work_item_id": 2,
+        "prepared_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:50:40.200932",
+        "finished_at": "2026-12-01 09:50:57.528849",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "attempt",
+      "label": "harness-94ada522772c4251b75d5f8673ef6969",
+      "at": "2026-12-01 09:50:40.209875",
+      "data": {
+        "id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "work_item_id": 2,
+        "created_at": "2026-12-01 09:50:40.209875",
+        "preparation": {
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "work_item_id": 2,
+          "operator_id": 1,
+          "worker": "kiro",
+          "model": "claude-sonnet-4.6",
+          "effort": "low",
+          "originating_call": {
+            "run_id": 2,
+            "sequence": 6
+          },
+          "ready_at": "2026-12-01 09:50:57.520681",
+          "ready_call": {
+            "run_id": 2,
+            "sequence": 6
+          }
+        }
+      }
+    },
+    {
+      "id": "call:2:7",
+      "type": "call",
+      "label": "launch_attempt",
+      "at": "2026-12-01 09:51:00.834514",
+      "data": {
+        "run_id": 2,
+        "sequence": 7,
+        "tool": "launch_attempt",
+        "target_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "resolved_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "launch_grant_id": null,
+        "launch": {
+          "launch": {
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "nomad_address": "http://127.0.0.1:14646",
+            "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "grant_id": null,
+            "operator_id": 1,
+            "originating_call": {
+              "run_id": 2,
+              "sequence": 7
+            },
+            "admitted_at": "2026-12-01 09:51:00.848824",
+            "outcome": "confirmed",
+            "finalized_at": "2026-12-01 09:51:00.867050"
+          },
+          "inspection": null,
+          "recovered": false
+        },
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:51:00.834514",
+        "finished_at": "2026-12-01 09:51:00.898775",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "launch:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "launch",
+      "label": "confirmed",
+      "at": "2026-12-01 09:51:00.848824",
+      "data": {
+        "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "nomad_address": "http://127.0.0.1:14646",
+        "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "grant_id": null,
+        "operator_id": 1,
+        "originating_call": {
+          "run_id": 2,
+          "sequence": 7
+        },
+        "admitted_at": "2026-12-01 09:51:00.848824",
+        "outcome": "confirmed",
+        "finalized_at": "2026-12-01 09:51:00.867050"
+      }
+    },
+    {
+      "id": "call:2:8",
+      "type": "call",
+      "label": "inspect_attempt_execution",
+      "at": "2026-12-01 09:51:04.788253",
+      "data": {
+        "run_id": 2,
+        "sequence": 8,
+        "tool": "inspect_attempt_execution",
+        "work_read": {
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "inspection": {
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "availability": "observed",
+            "binding": {
+              "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+              "bound_at": "2026-12-01 09:50:40.210124",
+              "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+              "nomad_address": "http://127.0.0.1:14646"
+            },
+            "error": null,
+            "status": {
+              "allocation_id": "33a08ca2-8572-d772-33b4-86365fae10c6",
+              "exit_code": null,
+              "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+              "replacement_allocation_ids": [],
+              "state": "running"
+            }
+          },
+          "launch": {
+            "admitted_at": "2026-12-01 09:51:00.848824",
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "finalized_at": "2026-12-01 09:51:00.867050",
+            "grant_id": null,
+            "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "nomad_address": "http://127.0.0.1:14646",
+            "operator_id": 1,
+            "originating_call": {
+              "run_id": 2,
+              "sequence": 7
+            },
+            "outcome": "confirmed"
+          },
+          "observed_at": "2026-12-01 09:51:04.806917"
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "resolved_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:51:04.788253",
+        "finished_at": "2026-12-01 09:51:04.821891",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "execution:2:8",
+      "type": "execution",
+      "label": "running",
+      "at": "2026-12-01 09:51:04.806917",
+      "data": {
+        "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "observed_at": "2026-12-01 09:51:04.806917",
+        "inspection": {
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "availability": "observed",
+          "binding": {
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "bound_at": "2026-12-01 09:50:40.210124",
+            "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "nomad_address": "http://127.0.0.1:14646"
+          },
+          "error": null,
+          "status": {
+            "allocation_id": "33a08ca2-8572-d772-33b4-86365fae10c6",
+            "exit_code": null,
+            "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "replacement_allocation_ids": [],
+            "state": "running"
+          }
+        },
+        "call": {
+          "run_id": 2,
+          "sequence": 8
+        }
+      }
+    },
+    {
+      "id": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:1",
+      "type": "worker_call",
+      "label": "tools/list",
+      "at": "2026-12-01 09:51:12.242033",
+      "data": {
+        "tool": "tools/list",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:51:12.242033",
+        "finished_at": "2026-12-01 09:51:12.242514",
+        "artifact_id": null
+      }
+    },
+    {
+      "id": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:2",
+      "type": "worker_call",
+      "label": "get_work_brief",
+      "at": "2026-12-01 09:51:16.727986",
+      "data": {
+        "tool": "get_work_brief",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:51:16.727986",
+        "finished_at": "2026-12-01 09:51:16.729626",
+        "artifact_id": null
+      }
+    },
+    {
+      "id": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:3",
+      "type": "worker_call",
+      "label": "list_skills",
+      "at": "2026-12-01 09:51:18.283760",
+      "data": {
+        "tool": "list_skills",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:51:18.283760",
+        "finished_at": "2026-12-01 09:51:18.284664",
+        "artifact_id": null
+      }
+    },
+    {
+      "id": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:4",
+      "type": "worker_call",
+      "label": "read_skill",
+      "at": "2026-12-01 09:51:21.458937",
+      "data": {
+        "tool": "read_skill",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:51:21.458937",
+        "finished_at": "2026-12-01 09:51:21.459552",
+        "artifact_id": null
+      }
+    },
+    {
+      "id": "call:2:9",
+      "type": "call",
+      "label": "list_worker_calls",
+      "at": "2026-12-01 09:52:48.390107",
+      "data": {
+        "run_id": 2,
+        "sequence": 9,
+        "tool": "list_worker_calls",
+        "work_read": {
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "calls": [
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:12.242514",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:12.242033",
+              "tool": "tools/list"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:16.729626",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:16.727986",
+              "tool": "get_work_brief"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:18.284664",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:18.283760",
+              "tool": "list_skills"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:21.459552",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:21.458937",
+              "tool": "read_skill"
+            }
+          ]
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "resolved_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:52:48.390107",
+        "finished_at": "2026-12-01 09:52:48.414546",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:2:10",
+      "type": "call",
+      "label": "inspect_attempt_execution",
+      "at": "2026-12-01 09:52:49.158078",
+      "data": {
+        "run_id": 2,
+        "sequence": 10,
+        "tool": "inspect_attempt_execution",
+        "work_read": {
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "inspection": {
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "availability": "observed",
+            "binding": {
+              "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+              "bound_at": "2026-12-01 09:50:40.210124",
+              "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+              "nomad_address": "http://127.0.0.1:14646"
+            },
+            "error": null,
+            "status": {
+              "allocation_id": "33a08ca2-8572-d772-33b4-86365fae10c6",
+              "exit_code": null,
+              "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+              "replacement_allocation_ids": [],
+              "state": "running"
+            }
+          },
+          "launch": {
+            "admitted_at": "2026-12-01 09:51:00.848824",
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "finalized_at": "2026-12-01 09:51:00.867050",
+            "grant_id": null,
+            "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "nomad_address": "http://127.0.0.1:14646",
+            "operator_id": 1,
+            "originating_call": {
+              "run_id": 2,
+              "sequence": 7
+            },
+            "outcome": "confirmed"
+          },
+          "observed_at": "2026-12-01 09:52:49.174522"
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "resolved_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:52:49.158078",
+        "finished_at": "2026-12-01 09:52:49.187705",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "execution:2:10",
+      "type": "execution",
+      "label": "running",
+      "at": "2026-12-01 09:52:49.174522",
+      "data": {
+        "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "observed_at": "2026-12-01 09:52:49.174522",
+        "inspection": {
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "availability": "observed",
+          "binding": {
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "bound_at": "2026-12-01 09:50:40.210124",
+            "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "nomad_address": "http://127.0.0.1:14646"
+          },
+          "error": null,
+          "status": {
+            "allocation_id": "33a08ca2-8572-d772-33b4-86365fae10c6",
+            "exit_code": null,
+            "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "replacement_allocation_ids": [],
+            "state": "running"
+          }
+        },
+        "call": {
+          "run_id": 2,
+          "sequence": 10
+        }
+      }
+    },
+    {
+      "id": "call:2:11",
+      "type": "call",
+      "label": "list_worker_calls",
+      "at": "2026-12-01 09:52:52.863148",
+      "data": {
+        "run_id": 2,
+        "sequence": 11,
+        "tool": "list_worker_calls",
+        "work_read": {
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "calls": [
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:12.242514",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:12.242033",
+              "tool": "tools/list"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:16.729626",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:16.727986",
+              "tool": "get_work_brief"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:18.284664",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:18.283760",
+              "tool": "list_skills"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:21.459552",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:21.458937",
+              "tool": "read_skill"
+            }
+          ]
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "resolved_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:52:52.863148",
+        "finished_at": "2026-12-01 09:52:52.886517",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:5",
+      "type": "worker_call",
+      "label": "submit_work_result",
+      "at": "2026-12-01 09:53:26.804365",
+      "data": {
+        "tool": "submit_work_result",
+        "outcome": "returned",
+        "started_at": "2026-12-01 09:53:26.804365",
+        "finished_at": "2026-12-01 09:53:26.805335",
+        "artifact_id": 3
+      }
+    },
+    {
+      "id": "artifact:3",
+      "type": "artifact",
+      "label": "perm_watchdog.py",
+      "at": "2026-12-01 09:53:26.805029",
+      "data": {
+        "id": 3,
+        "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "work_item_id": 2,
+        "goal_id": 1,
+        "goal_revision": 1,
+        "operator_id": 1,
+        "grant_id": 3,
+        "relative_path": "perm_watchdog.py",
+        "sha256": "bde0e8d13842197727201c91442b74e6e0683b27360a45bdb20729c8074dacff",
+        "size_bytes": 8526,
+        "base_sha": null,
+        "created_at": "2026-12-01 09:53:26.805029"
+      }
+    },
+    {
+      "id": "call:2:12",
+      "type": "call",
+      "label": "list_worker_calls",
+      "at": "2026-12-01 09:54:01.096108",
+      "data": {
+        "run_id": 2,
+        "sequence": 12,
+        "tool": "list_worker_calls",
+        "work_read": {
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "calls": [
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:12.242514",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:12.242033",
+              "tool": "tools/list"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:16.729626",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:16.727986",
+              "tool": "get_work_brief"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:18.284664",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:18.283760",
+              "tool": "list_skills"
+            },
+            {
+              "artifact_id": null,
+              "finished_at": "2026-12-01 09:51:21.459552",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:51:21.458937",
+              "tool": "read_skill"
+            },
+            {
+              "artifact_id": 3,
+              "finished_at": "2026-12-01 09:53:26.805335",
+              "outcome": "returned",
+              "started_at": "2026-12-01 09:53:26.804365",
+              "tool": "submit_work_result"
+            }
+          ]
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "resolved_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:54:01.096108",
+        "finished_at": "2026-12-01 09:54:01.114459",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:2:13",
+      "type": "call",
+      "label": "inspect_attempt_execution",
+      "at": "2026-12-01 09:54:01.864771",
+      "data": {
+        "run_id": 2,
+        "sequence": 13,
+        "tool": "inspect_attempt_execution",
+        "work_read": {
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "inspection": {
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "availability": "observed",
+            "binding": {
+              "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+              "bound_at": "2026-12-01 09:50:40.210124",
+              "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+              "nomad_address": "http://127.0.0.1:14646"
+            },
+            "error": null,
+            "status": {
+              "allocation_id": "33a08ca2-8572-d772-33b4-86365fae10c6",
+              "exit_code": 0,
+              "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+              "replacement_allocation_ids": [],
+              "state": "succeeded"
+            }
+          },
+          "launch": {
+            "admitted_at": "2026-12-01 09:51:00.848824",
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "finalized_at": "2026-12-01 09:51:00.867050",
+            "grant_id": null,
+            "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "nomad_address": "http://127.0.0.1:14646",
+            "operator_id": 1,
+            "originating_call": {
+              "run_id": 2,
+              "sequence": 7
+            },
+            "outcome": "confirmed"
+          },
+          "observed_at": "2026-12-01 09:54:01.887308"
+        },
+        "target_artifact_id": null,
+        "resolved_artifact_id": null,
+        "target_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "resolved_attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:54:01.864771",
+        "finished_at": "2026-12-01 09:54:01.907113",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "execution:2:13",
+      "type": "execution",
+      "label": "succeeded",
+      "at": "2026-12-01 09:54:01.887308",
+      "data": {
+        "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+        "observed_at": "2026-12-01 09:54:01.887308",
+        "inspection": {
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "availability": "observed",
+          "binding": {
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "bound_at": "2026-12-01 09:50:40.210124",
+            "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "nomad_address": "http://127.0.0.1:14646"
+          },
+          "error": null,
+          "status": {
+            "allocation_id": "33a08ca2-8572-d772-33b4-86365fae10c6",
+            "exit_code": 0,
+            "job_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "replacement_allocation_ids": [],
+            "state": "succeeded"
+          }
+        },
+        "call": {
+          "run_id": 2,
+          "sequence": 13
+        }
+      }
+    },
+    {
+      "id": "call:2:14",
+      "type": "call",
+      "label": "read_work_artifact",
+      "at": "2026-12-01 09:54:05.711237",
+      "data": {
+        "run_id": 2,
+        "sequence": 14,
+        "tool": "read_work_artifact",
+        "work_read": {
+          "artifact": {
+            "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+            "base_sha": null,
+            "created_at": "2026-12-01 09:53:26.805029",
+            "goal_id": 1,
+            "goal_revision": 1,
+            "grant_id": 3,
+            "id": 3,
+            "operator_id": 1,
+            "relative_path": "perm_watchdog.py",
+            "sha256": "bde0e8d13842197727201c91442b74e6e0683b27360a45bdb20729c8074dacff",
+            "size_bytes": 8526,
+            "work_item_id": 2
+          },
+          "bytes_returned": 8526,
+          "content_status": "available",
+          "encoding": "utf-8"
+        },
+        "target_artifact_id": 3,
+        "resolved_artifact_id": 3,
+        "target_attempt_id": null,
+        "resolved_attempt_id": null,
+        "target_goal_id": null,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:54:05.711237",
+        "finished_at": "2026-12-01 09:54:05.730543",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": null
+      }
+    },
+    {
+      "id": "call:2:15",
+      "type": "call",
+      "label": "get_goal_graph",
+      "at": "2026-12-01 09:55:33.090847",
+      "data": {
+        "run_id": 2,
+        "sequence": 15,
+        "tool": "get_goal_graph",
+        "target_goal_id": 1,
+        "target_revision": null,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 09:55:33.090847",
+        "finished_at": "2026-12-01 09:55:33.108220",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": null,
+        "returned_history": {
+          "goal_id": 1,
+          "node_ids": [
+            "grant:worker:1",
+            "grant:worker:2",
+            "grant:worker:3",
+            "operator:1",
+            "skill:chess-rules:1",
+            "skill:go-testing:1",
+            "skill:goal-planning:3",
+            "skill:ponytail:1",
+            "skill:worker-handoff:1",
+            "run:1",
+            "call:1:1",
+            "call:1:2",
+            "call:1:3",
+            "call:1:4",
+            "goal:1",
+            "revision:1:1",
+            "call:1:5",
+            "call:1:6",
+            "call:1:7",
+            "call:1:8",
+            "work_item:1",
+            "call:1:9",
+            "attempt:harness-84d111043c5e455f88314abb46a07b11",
+            "call:1:10",
+            "launch:harness-84d111043c5e455f88314abb46a07b11",
+            "worker_call:harness-84d111043c5e455f88314abb46a07b11:1",
+            "worker_call:harness-84d111043c5e455f88314abb46a07b11:2",
+            "worker_call:harness-84d111043c5e455f88314abb46a07b11:3",
+            "artifact:1",
+            "worker_call:harness-84d111043c5e455f88314abb46a07b11:4",
+            "call:1:11",
+            "call:1:12",
+            "call:1:13",
+            "call:1:14",
+            "work_item:2",
+            "call:1:15",
+            "attempt:harness-af1be57d876c4bf781779129dadd4750",
+            "call:1:16",
+            "launch:harness-af1be57d876c4bf781779129dadd4750",
+            "worker_call:harness-af1be57d876c4bf781779129dadd4750:1",
+            "worker_call:harness-af1be57d876c4bf781779129dadd4750:2",
+            "worker_call:harness-af1be57d876c4bf781779129dadd4750:3",
+            "worker_call:harness-af1be57d876c4bf781779129dadd4750:4",
+            "artifact:2",
+            "run:2",
+            "call:2:1",
+            "call:2:2",
+            "call:2:3",
+            "execution:2:3",
+            "call:2:4",
+            "call:2:5",
+            "call:2:6",
+            "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+            "call:2:7",
+            "launch:harness-94ada522772c4251b75d5f8673ef6969",
+            "call:2:8",
+            "execution:2:8",
+            "worker_call:harness-94ada522772c4251b75d5f8673ef6969:1",
+            "worker_call:harness-94ada522772c4251b75d5f8673ef6969:2",
+            "worker_call:harness-94ada522772c4251b75d5f8673ef6969:3",
+            "worker_call:harness-94ada522772c4251b75d5f8673ef6969:4",
+            "call:2:9",
+            "call:2:10",
+            "execution:2:10",
+            "call:2:11",
+            "worker_call:harness-94ada522772c4251b75d5f8673ef6969:5",
+            "artifact:3",
+            "call:2:12",
+            "call:2:13",
+            "execution:2:13",
+            "call:2:14"
+          ]
+        }
+      }
+    },
+    {
+      "id": "call:2:16",
+      "type": "call",
+      "label": "record_artifact_review",
+      "at": "2026-12-01 10:07:49.008685",
+      "data": {
+        "run_id": 2,
+        "sequence": 16,
+        "tool": "record_artifact_review",
+        "target_artifact_id": 1,
+        "resolved_artifact_id": 1,
+        "committed_observation_id": 1,
+        "retrieved_observation_id": null,
+        "target_goal_id": 1,
+        "target_revision": 1,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 10:07:49.008685",
+        "finished_at": "2026-12-01 10:07:49.026110",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": [
+          {
+            "goal_id": 1,
+            "revision": 1,
+            "status": null,
+            "observation_ids": [
+              1
+            ],
+            "decision": null
+          }
+        ],
+        "returned_history": null
+      }
+    },
+    {
+      "id": "evidence:1",
+      "type": "evidence",
+      "label": "artifact_review",
+      "at": "2026-12-01 10:07:49.016238",
+      "data": {
+        "evidence_id": 1,
+        "goal_id": 1,
+        "revision": 1,
+        "source": "artifact_review",
+        "evidence": "Superseded. Static review only, not executed. Written against brief 1. Work item 2 replaced it because the worker could submit only one path, so the separate test file was rejected, and the brief was tightened (metric semantics, bind address, interval validation). Not a candidate for completion.",
+        "reported_date": null,
+        "occurred_at": "2026-12-01 10:07:49.016238",
+        "recorded_at": "2026-12-01 10:07:49.016238",
+        "submitted_by": null,
+        "observed_by": null,
+        "requested_by": null,
+        "artifact_review": {
+          "artifact_id": 1,
+          "sha256": "9c3dcc2f58ce6720e527391b0f1300ace4fa55d7052a825d02d5ca7c9abb7552",
+          "attempt_id": "harness-84d111043c5e455f88314abb46a07b11",
+          "worker_grant_id": 1,
+          "reviewer_operator_id": 1,
+          "content_read": {
+            "run_id": 1,
+            "sequence": 12
+          }
+        }
+      }
+    },
+    {
+      "id": "call:2:17",
+      "type": "call",
+      "label": "record_artifact_review",
+      "at": "2026-12-01 10:07:50.687902",
+      "data": {
+        "run_id": 2,
+        "sequence": 17,
+        "tool": "record_artifact_review",
+        "target_artifact_id": 2,
+        "resolved_artifact_id": 2,
+        "committed_observation_id": 2,
+        "retrieved_observation_id": null,
+        "target_goal_id": 1,
+        "target_revision": 1,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 10:07:50.687902",
+        "finished_at": "2026-12-01 10:07:50.702443",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": [
+          {
+            "goal_id": 1,
+            "revision": 1,
+            "status": null,
+            "observation_ids": [
+              2
+            ],
+            "decision": null
+          }
+        ],
+        "returned_history": null
+      }
+    },
+    {
+      "id": "evidence:2",
+      "type": "evidence",
+      "label": "artifact_review",
+      "at": "2026-12-01 10:07:50.694170",
+      "data": {
+        "evidence_id": 2,
+        "goal_id": 1,
+        "revision": 1,
+        "source": "artifact_review",
+        "evidence": "Needs changes; superseded by artifact 3. Static review only, not executed. Covers the args, bind, metrics, 404, lock and signals. Gaps: corrections are not logged (brief requires it); --selftest re-implements the check in do_check() instead of exercising _watch, so it does not test production code; corrections_total is incremented before chmod succeeds; a custom threaded server duplicates http.server.ThreadingHTTPServer. The worker's read_skill('ponytail', 1) was denied because the skill catalog had not been imported into this workspace yet.",
+        "reported_date": null,
+        "occurred_at": "2026-12-01 10:07:50.694170",
+        "recorded_at": "2026-12-01 10:07:50.694170",
+        "submitted_by": null,
+        "observed_by": null,
+        "requested_by": null,
+        "artifact_review": {
+          "artifact_id": 2,
+          "sha256": "825cbc4428f560f47e612c163f7119e8204c440cbff1f8abba64366c1698c784",
+          "attempt_id": "harness-af1be57d876c4bf781779129dadd4750",
+          "worker_grant_id": 2,
+          "reviewer_operator_id": 1,
+          "content_read": {
+            "run_id": 2,
+            "sequence": 2
+          }
+        }
+      }
+    },
+    {
+      "id": "call:2:18",
+      "type": "call",
+      "label": "record_artifact_review",
+      "at": "2026-12-01 10:07:54.622052",
+      "data": {
+        "run_id": 2,
+        "sequence": 18,
+        "tool": "record_artifact_review",
+        "target_artifact_id": 3,
+        "resolved_artifact_id": 3,
+        "committed_observation_id": 3,
+        "retrieved_observation_id": null,
+        "target_goal_id": 1,
+        "target_revision": 1,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 10:07:54.622052",
+        "finished_at": "2026-12-01 10:07:54.642864",
+        "outcome": "returned",
+        "committed_event_id": null,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": [
+          {
+            "goal_id": 1,
+            "revision": 1,
+            "status": null,
+            "observation_ids": [
+              3
+            ],
+            "decision": null
+          }
+        ],
+        "returned_history": null
+      }
+    },
+    {
+      "id": "evidence:3",
+      "type": "evidence",
+      "label": "artifact_review",
+      "at": "2026-12-01 10:07:54.631184",
+      "data": {
+        "evidence_id": 3,
+        "goal_id": 1,
+        "revision": 1,
+        "source": "artifact_review",
+        "evidence": "Meets goal criteria 1-6 on static review; not executed (running artifact code was blocked in the reviewing session, and the measurement plan was not run). 1) argparse positional filename plus checks for a missing file and interval<1, writing to stderr and exiting non-zero. 2) _watch_loop checks at start and every interval; a wrong mode is chmodded to 600, counted after chmod and logged to stderr. 3) /healthz returns 200 'ok'. 4) /metrics emits all permwatch_ gauges and counters with HELP/TYPE, including the correct gauge, current mode, checks, corrections, last correction timestamp, last bad mode and missing. 5) Restoration happens on the next check (<= interval). 6) Standard library only; --selftest drives the real _watch_loop and HTTP server. Ponytail r1 was read by the worker. Known limits: the self-test relies on sleep(interval+0.5) with ~50 ms margin before the next check, so the file_mode_correct==0 assertion can be flaky, and it asserts on state rather than /metrics; a chmod OSError would end the watcher thread silently while /healthz still returns 200.",
+        "reported_date": null,
+        "occurred_at": "2026-12-01 10:07:54.631184",
+        "recorded_at": "2026-12-01 10:07:54.631184",
+        "submitted_by": null,
+        "observed_by": null,
+        "requested_by": null,
+        "artifact_review": {
+          "artifact_id": 3,
+          "sha256": "bde0e8d13842197727201c91442b74e6e0683b27360a45bdb20729c8074dacff",
+          "attempt_id": "harness-94ada522772c4251b75d5f8673ef6969",
+          "worker_grant_id": 3,
+          "reviewer_operator_id": 1,
+          "content_read": {
+            "run_id": 2,
+            "sequence": 14
+          }
+        }
+      }
+    },
+    {
+      "id": "call:2:19",
+      "type": "call",
+      "label": "complete_goal",
+      "at": "2026-12-01 10:08:00.994848",
+      "data": {
+        "run_id": 2,
+        "sequence": 19,
+        "tool": "complete_goal",
+        "target_goal_id": 1,
+        "target_revision": 1,
+        "target_run_id": null,
+        "target_skill_id": null,
+        "returned_skills": null,
+        "started_at": "2026-12-01 10:08:00.994848",
+        "finished_at": "2026-12-01 10:08:01.014242",
+        "outcome": "returned",
+        "committed_event_id": 4,
+        "retrieved_event_id": null,
+        "committed_revision": null,
+        "retrieved_revision": null,
+        "returned_goals": [
+          {
+            "goal_id": 1,
+            "revision": 1,
+            "status": null,
+            "observation_ids": [],
+            "decision": {
+              "event_id": 4,
+              "evidence_ids": [
+                3
+              ],
+              "statement_evidence_id": null
+            }
+          }
+        ],
+        "returned_history": null
+      }
+    },
+    {
+      "id": "decision:4",
+      "type": "decision",
+      "label": "Completion",
+      "at": "2026-12-01 10:08:01.004789",
+      "data": {
+        "event_id": 4,
+        "goal_id": 1,
+        "revision": 1,
+        "evidence_ids": [
+          3
+        ],
+        "recorded_at": "2026-12-01 10:08:01.004789",
+        "completion_grant_id": null,
+        "recorded_by_operator_id": 1,
+        "rationale": "Artifact 3 (sha256 bde0e8d1…) meets success criteria 1-6 on static review (evidence 3). The owner directed completion. Not verified by execution: the measurement plan and --selftest were not run. Known follow-ups: self-test timing margin, and a chmod failure would stop the watcher silently."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "artifact:1",
+      "to": "evidence:1",
+      "type": "reviewed_in",
+      "data": {
+        "content_read": "call:1:12"
+      }
+    },
+    {
+      "from": "artifact:2",
+      "to": "evidence:2",
+      "type": "reviewed_in",
+      "data": {
+        "content_read": "call:2:2"
+      }
+    },
+    {
+      "from": "artifact:3",
+      "to": "evidence:3",
+      "type": "reviewed_in",
+      "data": {
+        "content_read": "call:2:14"
+      }
+    },
+    {
+      "from": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "to": "artifact:1",
+      "type": "produced"
+    },
+    {
+      "from": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "to": "launch:harness-84d111043c5e455f88314abb46a07b11",
+      "type": "launched_as"
+    },
+    {
+      "from": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "to": "worker_call:harness-84d111043c5e455f88314abb46a07b11:1",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "to": "worker_call:harness-84d111043c5e455f88314abb46a07b11:2",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "to": "worker_call:harness-84d111043c5e455f88314abb46a07b11:3",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "to": "worker_call:harness-84d111043c5e455f88314abb46a07b11:4",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "to": "artifact:3",
+      "type": "produced"
+    },
+    {
+      "from": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "to": "launch:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "launched_as"
+    },
+    {
+      "from": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "to": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:1",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "to": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:2",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "to": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:3",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "to": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:4",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "to": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:5",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "to": "artifact:2",
+      "type": "produced"
+    },
+    {
+      "from": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "to": "launch:harness-af1be57d876c4bf781779129dadd4750",
+      "type": "launched_as"
+    },
+    {
+      "from": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "to": "worker_call:harness-af1be57d876c4bf781779129dadd4750:1",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "to": "worker_call:harness-af1be57d876c4bf781779129dadd4750:2",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "to": "worker_call:harness-af1be57d876c4bf781779129dadd4750:3",
+      "type": "worker_called"
+    },
+    {
+      "from": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "to": "worker_call:harness-af1be57d876c4bf781779129dadd4750:4",
+      "type": "worker_called"
+    },
+    {
+      "from": "call:1:1",
+      "to": "call:1:2",
+      "type": "next"
+    },
+    {
+      "from": "call:1:1",
+      "to": "skill:chess-rules:1",
+      "type": "returned_skill"
+    },
+    {
+      "from": "call:1:1",
+      "to": "skill:go-testing:1",
+      "type": "returned_skill"
+    },
+    {
+      "from": "call:1:1",
+      "to": "skill:goal-planning:3",
+      "type": "returned_skill"
+    },
+    {
+      "from": "call:1:1",
+      "to": "skill:worker-handoff:1",
+      "type": "returned_skill"
+    },
+    {
+      "from": "call:1:10",
+      "to": "call:1:11",
+      "type": "next"
+    },
+    {
+      "from": "call:1:10",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:1:10",
+      "to": "launch:harness-84d111043c5e455f88314abb46a07b11",
+      "type": "committed"
+    },
+    {
+      "from": "call:1:11",
+      "to": "artifact:1",
+      "type": "read"
+    },
+    {
+      "from": "call:1:11",
+      "to": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "type": "read"
+    },
+    {
+      "from": "call:1:11",
+      "to": "call:1:12",
+      "type": "next"
+    },
+    {
+      "from": "call:1:11",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:1:11",
+      "to": "launch:harness-84d111043c5e455f88314abb46a07b11",
+      "type": "read"
+    },
+    {
+      "from": "call:1:11",
+      "to": "work_item:1",
+      "type": "read"
+    },
+    {
+      "from": "call:1:12",
+      "to": "artifact:1",
+      "type": "read"
+    },
+    {
+      "from": "call:1:12",
+      "to": "call:1:13",
+      "type": "next"
+    },
+    {
+      "from": "call:1:12",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:1:13",
+      "to": "call:1:14",
+      "type": "next"
+    },
+    {
+      "from": "call:1:13",
+      "to": "skill:chess-rules:1",
+      "type": "returned_skill"
+    },
+    {
+      "from": "call:1:13",
+      "to": "skill:go-testing:1",
+      "type": "returned_skill"
+    },
+    {
+      "from": "call:1:13",
+      "to": "skill:goal-planning:3",
+      "type": "returned_skill"
+    },
+    {
+      "from": "call:1:13",
+      "to": "skill:worker-handoff:1",
+      "type": "returned_skill"
+    },
+    {
+      "from": "call:1:14",
+      "to": "call:1:15",
+      "type": "next"
+    },
+    {
+      "from": "call:1:14",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:1:14",
+      "to": "work_item:2",
+      "type": "committed"
+    },
+    {
+      "from": "call:1:15",
+      "to": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "type": "committed"
+    },
+    {
+      "from": "call:1:15",
+      "to": "call:1:16",
+      "type": "next"
+    },
+    {
+      "from": "call:1:15",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "descendant"
+      }
+    },
+    {
+      "from": "call:1:16",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:1:16",
+      "to": "launch:harness-af1be57d876c4bf781779129dadd4750",
+      "type": "committed"
+    },
+    {
+      "from": "call:1:2",
+      "to": "call:1:3",
+      "type": "next"
+    },
+    {
+      "from": "call:1:2",
+      "to": "skill:goal-planning:3",
+      "type": "returned_skill"
+    },
+    {
+      "from": "call:1:3",
+      "to": "call:1:4",
+      "type": "next"
+    },
+    {
+      "from": "call:1:4",
+      "to": "call:1:5",
+      "type": "next"
+    },
+    {
+      "from": "call:1:4",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "creation_result"
+      }
+    },
+    {
+      "from": "call:1:4",
+      "to": "revision:1:1",
+      "type": "committed"
+    },
+    {
+      "from": "call:1:5",
+      "to": "call:1:6",
+      "type": "next"
+    },
+    {
+      "from": "call:1:5",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:1:6",
+      "to": "call:1:7",
+      "type": "next"
+    },
+    {
+      "from": "call:1:7",
+      "to": "call:1:8",
+      "type": "next"
+    },
+    {
+      "from": "call:1:7",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:1:8",
+      "to": "call:1:9",
+      "type": "next"
+    },
+    {
+      "from": "call:1:8",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:1:8",
+      "to": "work_item:1",
+      "type": "committed"
+    },
+    {
+      "from": "call:1:9",
+      "to": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "type": "committed"
+    },
+    {
+      "from": "call:1:9",
+      "to": "call:1:10",
+      "type": "next"
+    },
+    {
+      "from": "call:1:9",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "descendant"
+      }
+    },
+    {
+      "from": "call:2:1",
+      "to": "artifact:1",
+      "type": "read"
+    },
+    {
+      "from": "call:2:1",
+      "to": "artifact:2",
+      "type": "read"
+    },
+    {
+      "from": "call:2:1",
+      "to": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "type": "read"
+    },
+    {
+      "from": "call:2:1",
+      "to": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "type": "read"
+    },
+    {
+      "from": "call:2:1",
+      "to": "call:2:2",
+      "type": "next"
+    },
+    {
+      "from": "call:2:1",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:1",
+      "to": "launch:harness-84d111043c5e455f88314abb46a07b11",
+      "type": "read"
+    },
+    {
+      "from": "call:2:1",
+      "to": "launch:harness-af1be57d876c4bf781779129dadd4750",
+      "type": "read"
+    },
+    {
+      "from": "call:2:1",
+      "to": "work_item:1",
+      "type": "read"
+    },
+    {
+      "from": "call:2:1",
+      "to": "work_item:2",
+      "type": "read"
+    },
+    {
+      "from": "call:2:10",
+      "to": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "read"
+    },
+    {
+      "from": "call:2:10",
+      "to": "call:2:11",
+      "type": "next"
+    },
+    {
+      "from": "call:2:10",
+      "to": "execution:2:10",
+      "type": "committed"
+    },
+    {
+      "from": "call:2:10",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:11",
+      "to": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "read"
+    },
+    {
+      "from": "call:2:11",
+      "to": "call:2:12",
+      "type": "next"
+    },
+    {
+      "from": "call:2:11",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:12",
+      "to": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "read"
+    },
+    {
+      "from": "call:2:12",
+      "to": "call:2:13",
+      "type": "next"
+    },
+    {
+      "from": "call:2:12",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:13",
+      "to": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "read"
+    },
+    {
+      "from": "call:2:13",
+      "to": "call:2:14",
+      "type": "next"
+    },
+    {
+      "from": "call:2:13",
+      "to": "execution:2:13",
+      "type": "committed"
+    },
+    {
+      "from": "call:2:13",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:14",
+      "to": "artifact:3",
+      "type": "read"
+    },
+    {
+      "from": "call:2:14",
+      "to": "call:2:15",
+      "type": "next"
+    },
+    {
+      "from": "call:2:14",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:15",
+      "to": "call:2:16",
+      "type": "next"
+    },
+    {
+      "from": "call:2:15",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:16",
+      "to": "call:2:17",
+      "type": "next"
+    },
+    {
+      "from": "call:2:16",
+      "to": "evidence:1",
+      "type": "committed"
+    },
+    {
+      "from": "call:2:16",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:17",
+      "to": "call:2:18",
+      "type": "next"
+    },
+    {
+      "from": "call:2:17",
+      "to": "evidence:2",
+      "type": "committed"
+    },
+    {
+      "from": "call:2:17",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:18",
+      "to": "call:2:19",
+      "type": "next"
+    },
+    {
+      "from": "call:2:18",
+      "to": "evidence:3",
+      "type": "committed"
+    },
+    {
+      "from": "call:2:18",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:19",
+      "to": "decision:4",
+      "type": "committed"
+    },
+    {
+      "from": "call:2:19",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "completion_target"
+      }
+    },
+    {
+      "from": "call:2:2",
+      "to": "artifact:2",
+      "type": "read"
+    },
+    {
+      "from": "call:2:2",
+      "to": "call:2:3",
+      "type": "next"
+    },
+    {
+      "from": "call:2:2",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:3",
+      "to": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "type": "read"
+    },
+    {
+      "from": "call:2:3",
+      "to": "call:2:4",
+      "type": "next"
+    },
+    {
+      "from": "call:2:3",
+      "to": "execution:2:3",
+      "type": "committed"
+    },
+    {
+      "from": "call:2:3",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:4",
+      "to": "call:2:5",
+      "type": "next"
+    },
+    {
+      "from": "call:2:4",
+      "to": "skill:ponytail:1",
+      "type": "returned_skill"
+    },
+    {
+      "from": "call:2:5",
+      "to": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "type": "read"
+    },
+    {
+      "from": "call:2:5",
+      "to": "call:2:6",
+      "type": "next"
+    },
+    {
+      "from": "call:2:5",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:6",
+      "to": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "committed"
+    },
+    {
+      "from": "call:2:6",
+      "to": "call:2:7",
+      "type": "next"
+    },
+    {
+      "from": "call:2:6",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "descendant"
+      }
+    },
+    {
+      "from": "call:2:7",
+      "to": "call:2:8",
+      "type": "next"
+    },
+    {
+      "from": "call:2:7",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:7",
+      "to": "launch:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "committed"
+    },
+    {
+      "from": "call:2:8",
+      "to": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "read"
+    },
+    {
+      "from": "call:2:8",
+      "to": "call:2:9",
+      "type": "next"
+    },
+    {
+      "from": "call:2:8",
+      "to": "execution:2:8",
+      "type": "committed"
+    },
+    {
+      "from": "call:2:8",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "call:2:9",
+      "to": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "read"
+    },
+    {
+      "from": "call:2:9",
+      "to": "call:2:10",
+      "type": "next"
+    },
+    {
+      "from": "call:2:9",
+      "to": "goal:1",
+      "type": "concerns",
+      "data": {
+        "relationship": "requested"
+      }
+    },
+    {
+      "from": "decision:4",
+      "to": "evidence:3",
+      "type": "cites"
+    },
+    {
+      "from": "decision:4",
+      "to": "revision:1:1",
+      "type": "completes"
+    },
+    {
+      "from": "goal:1",
+      "to": "revision:1:1",
+      "type": "has_revision"
+    },
+    {
+      "from": "grant:worker:1",
+      "to": "artifact:1",
+      "type": "authorized"
+    },
+    {
+      "from": "grant:worker:2",
+      "to": "artifact:2",
+      "type": "authorized"
+    },
+    {
+      "from": "grant:worker:3",
+      "to": "artifact:3",
+      "type": "authorized"
+    },
+    {
+      "from": "launch:harness-94ada522772c4251b75d5f8673ef6969",
+      "to": "execution:2:10",
+      "type": "observed_as"
+    },
+    {
+      "from": "launch:harness-94ada522772c4251b75d5f8673ef6969",
+      "to": "execution:2:13",
+      "type": "observed_as"
+    },
+    {
+      "from": "launch:harness-94ada522772c4251b75d5f8673ef6969",
+      "to": "execution:2:8",
+      "type": "observed_as"
+    },
+    {
+      "from": "launch:harness-af1be57d876c4bf781779129dadd4750",
+      "to": "execution:2:3",
+      "type": "observed_as"
+    },
+    {
+      "from": "operator:1",
+      "to": "run:1",
+      "type": "made"
+    },
+    {
+      "from": "operator:1",
+      "to": "run:2",
+      "type": "made"
+    },
+    {
+      "from": "revision:1:1",
+      "to": "evidence:1",
+      "type": "has_evidence"
+    },
+    {
+      "from": "revision:1:1",
+      "to": "evidence:2",
+      "type": "has_evidence"
+    },
+    {
+      "from": "revision:1:1",
+      "to": "evidence:3",
+      "type": "has_evidence"
+    },
+    {
+      "from": "revision:1:1",
+      "to": "work_item:1",
+      "type": "delegated_as"
+    },
+    {
+      "from": "revision:1:1",
+      "to": "work_item:2",
+      "type": "delegated_as"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:1",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:10",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:11",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:12",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:13",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:14",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:15",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:16",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:2",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:3",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:4",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:5",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:6",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:7",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:8",
+      "type": "contains"
+    },
+    {
+      "from": "run:1",
+      "to": "call:1:9",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:1",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:10",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:11",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:12",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:13",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:14",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:15",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:16",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:17",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:18",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:19",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:2",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:3",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:4",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:5",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:6",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:7",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:8",
+      "type": "contains"
+    },
+    {
+      "from": "run:2",
+      "to": "call:2:9",
+      "type": "contains"
+    },
+    {
+      "from": "work_item:1",
+      "to": "attempt:harness-84d111043c5e455f88314abb46a07b11",
+      "type": "attempted_by"
+    },
+    {
+      "from": "work_item:2",
+      "to": "attempt:harness-94ada522772c4251b75d5f8673ef6969",
+      "type": "attempted_by"
+    },
+    {
+      "from": "work_item:2",
+      "to": "attempt:harness-af1be57d876c4bf781779129dadd4750",
+      "type": "attempted_by"
+    },
+    {
+      "from": "worker_call:harness-84d111043c5e455f88314abb46a07b11:1",
+      "to": "worker_call:harness-84d111043c5e455f88314abb46a07b11:2",
+      "type": "next"
+    },
+    {
+      "from": "worker_call:harness-84d111043c5e455f88314abb46a07b11:2",
+      "to": "worker_call:harness-84d111043c5e455f88314abb46a07b11:3",
+      "type": "next"
+    },
+    {
+      "from": "worker_call:harness-84d111043c5e455f88314abb46a07b11:3",
+      "to": "artifact:1",
+      "type": "submitted"
+    },
+    {
+      "from": "worker_call:harness-84d111043c5e455f88314abb46a07b11:3",
+      "to": "worker_call:harness-84d111043c5e455f88314abb46a07b11:4",
+      "type": "next"
+    },
+    {
+      "from": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:1",
+      "to": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:2",
+      "type": "next"
+    },
+    {
+      "from": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:2",
+      "to": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:3",
+      "type": "next"
+    },
+    {
+      "from": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:3",
+      "to": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:4",
+      "type": "next"
+    },
+    {
+      "from": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:4",
+      "to": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:5",
+      "type": "next"
+    },
+    {
+      "from": "worker_call:harness-94ada522772c4251b75d5f8673ef6969:5",
+      "to": "artifact:3",
+      "type": "submitted"
+    },
+    {
+      "from": "worker_call:harness-af1be57d876c4bf781779129dadd4750:1",
+      "to": "worker_call:harness-af1be57d876c4bf781779129dadd4750:2",
+      "type": "next"
+    },
+    {
+      "from": "worker_call:harness-af1be57d876c4bf781779129dadd4750:2",
+      "to": "worker_call:harness-af1be57d876c4bf781779129dadd4750:3",
+      "type": "next"
+    },
+    {
+      "from": "worker_call:harness-af1be57d876c4bf781779129dadd4750:3",
+      "to": "worker_call:harness-af1be57d876c4bf781779129dadd4750:4",
+      "type": "next"
+    },
+    {
+      "from": "worker_call:harness-af1be57d876c4bf781779129dadd4750:4",
+      "to": "artifact:2",
+      "type": "submitted"
+    }
+  ]
+}
