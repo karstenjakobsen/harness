@@ -73,6 +73,12 @@ For a named operator with the execution tools available:
    New standalone files can use null `source_path` and `base_sha`. Repository
    input requires separate runtime preparation; do not replace it with empty
    input to make automatic preparation work.
+
+   An attempt can submit exactly one file; a second path is refused. Name one
+   deliverable path in the brief. If the deliverable needs a check, put it inside
+   that file (for example a `--selftest` flag) or save a separate work item for it.
+   For coding work, end the brief by telling the worker to read the Ponytail skill
+   first with `read_skill("ponytail", 1)`; the brief is where skill hints go.
 2. Call `get_worker_options` to read the configured worker, supported models,
    effort levels and workspace defaults through MCP. If options are unavailable,
    report the tool's setup recovery action and stop. Do not search source files,

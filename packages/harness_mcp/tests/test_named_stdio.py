@@ -410,6 +410,7 @@ async def test_delegation_advisory_and_malformed_inputs_are_denied(tmp_path):
                     "unexpected": True,
                 }
             },
+            {"workspace_input": {}},
             {"workspace_input": {"source_path": None}},
             {"workspace_input": {"source_path": "relative", "base_sha": "a" * 40}},
             {"workspace_input": {"source_path": None, "base_sha": "a" * 40}},

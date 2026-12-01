@@ -1,6 +1,6 @@
 kind: skill
 id: goal-planning
-revision: 3
+revision: 4
 name: Goal planning
 description: Save and plan a requested goal, offer to start work, and carry approval through delegation, preparation and launch using the available operator tools.
 author: Harness

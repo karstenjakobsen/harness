@@ -125,6 +125,10 @@ Recorded sessions can use `list_skills()` to discover guidance and
 `read_skill(id, revision)` to retrieve it. The operator chooses which revisions
 to read and which subgoals to propose. An advisory plan stays in the reply.
 
+For coding tasks, ask the operator to use Ponytail via `read_skill("ponytail", 1)`.
+Ask for lite or ultra in the task prompt when you want to override the default full
+mode. [Ponytail instructions](../skills/ponytail/SKILL.md)
+
 Discovery reflects the last successful import. Removed skills leave discovery,
 but their saved revisions and provenance remain readable. Changing either file
 under an existing ID and revision rejects the import; bump the revision to publish
