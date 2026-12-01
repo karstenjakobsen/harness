@@ -7,11 +7,22 @@ owner/operator decisions. Run `make install` before using the public Python API.
 
 ## Set up a local worker runtime
 
+On Linux with Docker and a systemd user session, `KIRO_API_KEY=... python setup.py`
+(or `OPENAI_API_KEY` with `--worker codex`) starts local Nomad and its registry, builds both
+worker images, starts the worker MCP, writes the runtime and options files
+under `.harness/`, and registers the `planner` operator. The worker images and the
+worker MCP are defined in [infra/worker/compose.yaml](../infra/worker/compose.yaml).
+That file uses one Compose project per workspace, `harness-worker-<key>`; read its logs with
+`docker compose -p harness-worker-<key> logs mcp`. The MCP container mounts the
+workspace at its host path. Code changes take effect on the next setup run. Add `--workspace DIR`,
+`--model` with `--effort`, or `--replace` to rotate saved keys or configuration.
+The manual steps below do the same by hand.
+
 On Linux, build the selected worker image and make its digest-pinned
 reference available to the Nomad client's Docker Engine. Start the
 [local cluster](local-nomad.md#local-nomad-workloads) with `make nomad-up`.
 Run `python -P -m harness_mcp.worker --workspace /absolute/path/to/workspace`
-in the activated environment. Configure the [runtime file](#prepare-and-launch-through-a-named-operator)
+in the activated environment, or the `mcp` service in `infra/worker/compose.yaml`. Configure the [runtime file](#prepare-and-launch-through-a-named-operator)
 with the client ID, image, endpoint, private provider file and two host roots.
 Keep the worker MCP server running while attempts use it.
 

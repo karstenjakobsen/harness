@@ -296,6 +296,8 @@ def test_exit_without_submission_and_worker_projection(
             "started_at",
             "finished_at",
             "artifact_id",
+            "reason",
+            "returned_skills",
         }
         assert entry["artifact_id"] is None
     history = call(owner, "get_goal_activity", goal_id=item["goal_id"])["timeline"]

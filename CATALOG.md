@@ -81,6 +81,8 @@ Variables: `UV` (default `uv`), `WORKER_IMAGE` (default `harness-worker:slice10`
 | Target | Purpose |
 | --- | --- |
 | `make install` | Install locked workspace/development dependencies into `.venv`. |
+| `make setup` | Run `python setup.py` after `make install`; pass options with `SETUP_ARGS`, e.g. `make setup SETUP_ARGS="--worker codex"`. Prepare local workers for a workspace: Nomad, worker images and worker MCP (via `infra/worker/compose.yaml`), runtime files and the `planner` operator. See [worker setup](docs/worker-handoff.md#set-up-a-local-worker-runtime). |
+| `make reset-full-env` | Run `python reset_env.py` (options via `RESET_ARGS`, e.g. `--workspace DIR`) to undo `make setup`: remove the worker MCP Compose project, run `make nomad-down` (deletes cluster and registry volumes) and delete workspace runtime state and the dev database. Keeps `.harness/credentials`. Then run `make setup SETUP_ARGS=--replace`. |
 | `make codebase-memory-setup` | Install the optional [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) developer tool into `.harness/codebase-memory`. Requires network access. |
 | `make codebase-memory-run` | Run its local MCP server over stdio; configure a development MCP client to run `make -s -C /path/to/harness codebase-memory-run`. The tool keeps its index in its own user cache. It is separate from the operator. |
 | `make api` | Run FastAPI on `127.0.0.1:8000`. |

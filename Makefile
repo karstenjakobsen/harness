@@ -1,15 +1,18 @@
 UV ?= uv
-WORKER_IMAGE ?= harness-worker:slice10
+WORKER_IMAGE ?= harness-worker:latest
 NOMAD_ADDR ?= http://127.0.0.1:14646
 RUN = $(UV) run --locked
 PYTEST = $(RUN) --all-packages pytest
 DEV_DB = .harness/goals.sqlite3
 
-.PHONY: install api check format reset-db kiro-clean test test-nomad \
+.PHONY: install setup reset-full-env api check format reset-db kiro-clean test test-nomad \
 	worker-image nomad-server nomad-agent nomad-up nomad-down codebase-memory-setup codebase-memory-run
 
 install:
 	$(UV) sync --locked --all-packages
+
+setup: install
+	.venv/bin/python setup.py $(SETUP_ARGS)
 
 codebase-memory-setup:
 	$(UV) venv .harness/codebase-memory
@@ -30,6 +33,9 @@ format:
 
 reset-db:
 	rm -f $(DEV_DB) $(DEV_DB)-wal $(DEV_DB)-shm $(DEV_DB)-journal
+
+reset-full-env:
+	.venv/bin/python reset_env.py $(RESET_ARGS)
 
 kiro-clean:
 	$(MAKE) install

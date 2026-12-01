@@ -75,7 +75,7 @@ class WorkerOptions:
             self.select(model=self.defaults["model"], effort=self.defaults["effort"])
         except (TypeError, ValueError, KeyError) as error:
             raise LaunchPreparationError(
-                "Worker options are invalid. Check .harness/worker-options.json."
+                "Worker options are invalid. Check .harness/worker-options.json or rerun make setup."
             ) from error
 
     def select(
@@ -103,15 +103,18 @@ class WorkerOptions:
         return WorkerSelection(worker=self.worker, model=model, effort=effort)
 
     @classmethod
-    def read(cls, path: Path, worker: str, image: str) -> WorkerOptions:
+    def read(cls, path: Path, worker: str, image: str | None = None) -> WorkerOptions:
+        """Omit image only when recovering preferences for a setup refresh."""
         try:
             options = cls(**json.loads(path.read_text()))
-            if options.worker != worker or options.image != image:
+            if options.worker != worker or (
+                image is not None and options.image != image
+            ):
                 raise ValueError
             return options
         except (OSError, TypeError, ValueError) as error:
             raise LaunchPreparationError(
-                "Worker options are unavailable or do not match the configured image. Check .harness/worker-options.json."
+                "Worker options are unavailable or do not match the configured image. Check .harness/worker-options.json or rerun make setup."
             ) from error
 
 

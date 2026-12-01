@@ -1,0 +1,51 @@
+# One project per workspace (setup.py sets the variables and the project name).
+# mcp serves the worker MCP; the *-worker services only build the worker images.
+services:
+  mcp:
+    build:
+      context: ../..
+      dockerfile: infra/worker/Dockerfile.mcp
+    user: "${HARNESS_UID}:${HARNESS_GID}"
+    # Same absolute path as the host: submit_work_result reads the runtime's host scratch paths.
+    working_dir: ${HARNESS_WORKSPACE}
+    volumes:
+      - ${HARNESS_WORKSPACE}:${HARNESS_WORKSPACE}
+    command:
+      - --workspace=${HARNESS_WORKSPACE}
+      - --host=0.0.0.0
+      - --port=8001
+      - --allowed-host=127.0.0.1:*
+      - --allowed-host=${HARNESS_MCP_HOST}:${HARNESS_MCP_PORT}
+    ports:
+      - "127.0.0.1:${HARNESS_MCP_PORT}:8001"
+    restart: unless-stopped
+    healthcheck:
+      # Ready once /mcp answers with its authentication challenge.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request as r, urllib.error as e
+          try: r.urlopen("http://127.0.0.1:8001/mcp", timeout=1)
+          except e.HTTPError as x: raise SystemExit(x.code != 401)
+          raise SystemExit(1)
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  kiro-worker:
+    profiles: [build]
+    build:
+      context: ../..
+      dockerfile: workers/Dockerfile.Kiro
+      provenance: false
+    image: ${HARNESS_REGISTRY}/harness-kiro-worker:${HARNESS_TAG}
+
+  codex-worker:
+    profiles: [build]
+    build:
+      context: ../..
+      dockerfile: workers/Dockerfile
+      provenance: false
+    image: ${HARNESS_REGISTRY}/harness-codex-worker:${HARNESS_TAG}
