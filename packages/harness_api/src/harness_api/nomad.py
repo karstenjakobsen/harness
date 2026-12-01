@@ -87,10 +87,6 @@ class NomadBackend:
         with open_request(request, timeout=self.timeout) as response:
             return json.load(response)
 
-    @staticmethod
-    def _job_path(handle: str) -> str:
-        return nomad_job_path(handle)
-
     def start_worker(
         self, attempt: NomadWorkerAttempt, runtime_binding: NomadWorkerRuntimeBinding
     ) -> str:
@@ -118,7 +114,7 @@ class NomadBackend:
     def _worker_request(
         self, attempt: NomadWorkerAttempt, runtime_binding: NomadWorkerRuntimeBinding
     ) -> dict:
-        self._job_path(runtime_binding.job_id)
+        nomad_job_path(runtime_binding.job_id)
         request = render_nomad_worker_job(attempt, runtime_binding)
         job = request["Job"]
         job["TaskGroups"][0]["Tasks"].insert(0, _allocation_guard())
@@ -186,7 +182,7 @@ class NomadBackend:
     def _register(self, request: dict, *, follow_redirects: bool = True) -> str:
         job = request["Job"]
         handle = job["ID"]
-        path = self._job_path(handle)
+        path = nomad_job_path(handle)
         try:
             self._request("POST", "jobs", request, follow_redirects=follow_redirects)
             return handle
@@ -260,7 +256,7 @@ class NomadBackend:
         expected_attempt_id: str | None = None,
         expected_meta: dict | None = None,
     ) -> WorkloadStatus:
-        path = self._job_path(handle)
+        path = nomad_job_path(handle)
         if expected_attempt_id is not None:
             validate_attempt_id(expected_attempt_id)
 
@@ -334,7 +330,7 @@ class NomadBackend:
         return WorkloadStatus(state, handle, alloc["ID"], exit_code)
 
     def stop(self, handle: str) -> None:
-        path = self._job_path(handle)
+        path = nomad_job_path(handle)
         job = self._request("GET", path)
         if not self._owns_job(handle, job):
             raise WorkloadConflictError(
