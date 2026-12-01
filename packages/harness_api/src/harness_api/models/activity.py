@@ -31,6 +31,7 @@ type HarnessTool = Literal[
     "get_worker_options",
     "record_artifact_review",
     "list_worker_calls",
+    "get_goal_graph",
 ]
 type DefinitionAction = Literal[
     "create_goal", "create_subgoal", "revise_goal", "plan_goals"
@@ -165,7 +166,16 @@ class ActivityReadReference(TypedDict):
     timeline: list[ActivityReadEntry]
 
 
-type HistoryReadReference = ActivityReadReference | RunReadReference
+class GraphReadReference(TypedDict):
+    """Which records a graph read exposed, by stable node ID."""
+
+    goal_id: int
+    node_ids: list[str]
+
+
+type HistoryReadReference = (
+    ActivityReadReference | RunReadReference | GraphReadReference
+)
 
 
 class RunCall(CallReadReference):

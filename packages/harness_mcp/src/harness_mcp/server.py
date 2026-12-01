@@ -33,6 +33,7 @@ from harness_api import (
     GoalCreationStatus,
     GoalDefinitionChanges,
     GoalDuration,
+    GoalGraph,
     GoalNotFoundError,
     GoalProgress,
     GoalResultReference,
@@ -73,7 +74,7 @@ from harness_api import (
 PositiveInteger = Annotated[int, Field(strict=True, gt=0, lt=2**63)]
 HARNESS_TOOLS = get_args(HarnessTool.__value__)
 WRITE_TOOLS = OPERATOR_WRITE_TOOLS
-HISTORY_TOOLS = ("get_goal_activity", "get_run")
+HISTORY_TOOLS = ("get_goal_activity", "get_run", "get_goal_graph")
 SKILL_TOOLS = ("list_skills", "read_skill")
 WORK_READ_TOOLS = (
     "get_goal_work",
@@ -294,7 +295,8 @@ class HarnessServer(FastMCP):
                         call,
                         "returned",
                         history_result=cast(
-                            GoalActivity | OperatorRun, result.structuredContent
+                            GoalActivity | OperatorRun | GoalGraph,
+                            result.structuredContent,
                         ),
                     )
                 else:
@@ -604,6 +606,19 @@ def create_server(
         return work.review_worker_calls(
             attempt_id, call=server.audited_invocation().call
         )
+
+    if run_id is not None:
+
+        @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+        def get_goal_graph(goal_id: PositiveInteger) -> GoalGraph:
+            """Read a goal, its descendants to depth 3 and every linked record as nodes and edges.
+
+            Includes revisions, work, attempts, launches, saved execution observations,
+            artifacts, evidence, decisions, worker calls, and every audited call in runs
+            linked to these goals. A concerns edge links a call to a goal; calls without
+            one only shared the run. Execution nodes are saved observations, not live state.
+            """
+            return work.get_goal_graph(goal_id, call=server.audited_invocation().call)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     def read_work_artifact(artifact_id: PositiveInteger) -> WorkArtifactContent:

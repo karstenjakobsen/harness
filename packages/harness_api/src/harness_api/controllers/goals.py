@@ -4,12 +4,14 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 from ..models.goals import Goal, GoalAPI, GoalStatus, GoalSummary
+from ..models.work import WorkAPI
 from ..views.goals import (
     CompletionRequest,
     CompletionView,
     EvidenceView,
     GoalActivityView,
     GoalCreateRequest,
+    GoalGraphView,
     GoalHistoryView,
     GoalProgressView,
     GoalSummaryView,
@@ -26,6 +28,13 @@ def get_goal_api(request: Request) -> GoalAPI:
 
 
 GoalService = Annotated[GoalAPI, Depends(get_goal_api)]
+
+
+def get_work_api(request: Request) -> WorkAPI:
+    return request.app.state.work_api
+
+
+WorkService = Annotated[WorkAPI, Depends(get_work_api)]
 GoalId = Annotated[int, Path(gt=0, lt=2**63)]
 
 
@@ -86,6 +95,11 @@ def get_goal_history(
     if view == "activity":
         return goals.get_goal_activity(goal_id)
     return goals.get_goal_history(goal_id)
+
+
+@router.get("/{goal_id}/graph")
+def get_goal_graph(goal_id: GoalId, work: WorkService) -> GoalGraphView:
+    return work.get_goal_graph(goal_id)
 
 
 @router.post("/{goal_id}/completion")

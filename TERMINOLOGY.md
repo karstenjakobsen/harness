@@ -74,6 +74,7 @@ scoped to the goal and submitting identity, with one scope for unattributed requ
 | Returned reference | A record of the revisions, evidence, runs or calls exposed in a tool response; receipt by the assistant may remain unknown. |
 | Committing call | The call saved atomically with a revision, decision or delegated work item. A retry can retrieve the original result under a later call. |
 | History read | A snapshot of the goal timeline or run exposed to an operator, including the outcomes known at that time. |
+| Goal graph | A read-only projection of one goal, its visible descendants to depth 3, and every saved record and audited call linked to them, as typed nodes and edges. Node IDs are `<type>:<native id>`. A run is linked when one of its calls concerns an included goal; all its calls appear. Only `concerns` edges link a call to a goal, so calls without one only shared the run. Execution nodes are saved observations, never live scheduler state. |
 | Skill revision | An immutable version of guidance identified by skill ID and revision. |
 | Skill catalog | The currently discoverable skill revisions. Removed revisions remain available by exact ID and revision where authorized. |
 | Listed skill / skill read | Discovery exposes a skill's name and description; a read exposes its exact revision's instructions. Neither proves the instructions were followed. |

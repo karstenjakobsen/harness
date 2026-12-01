@@ -173,7 +173,7 @@ CREATE TABLE run_calls (
     sequence INTEGER NOT NULL CHECK (sequence > 0),
     tool TEXT NOT NULL CHECK (tool IN (
         'list_goals', 'get_goal_tree', 'get_goal_progress', 'complete_goal', 'create_goal', 'create_subgoal', 'revise_goal',
-        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'prepare_attempt', 'launch_attempt', 'get_goal_work', 'inspect_attempt_execution', 'read_work_artifact', 'get_worker_options', 'record_artifact_review', 'list_worker_calls'
+        'get_goal_activity', 'get_run', 'list_skills', 'read_skill', 'delegate_work', 'prepare_attempt', 'launch_attempt', 'get_goal_work', 'inspect_attempt_execution', 'read_work_artifact', 'get_worker_options', 'record_artifact_review', 'list_worker_calls', 'get_goal_graph'
     )),
     -- Requested IDs can be invalid or belong to a different owner.
     target_work_item_id INTEGER CHECK (target_work_item_id IS NULL OR (target_work_item_id > 0 AND tool = 'prepare_attempt')),
@@ -200,7 +200,7 @@ CREATE TABLE run_calls (
     returned_history TEXT CHECK (json_type(returned_history) = 'object'),
     CHECK ((outcome = 'unfinished') = (finished_at IS NULL)),
     CHECK ((returned_history IS NOT NULL) =
-        (outcome = 'returned' AND tool IN ('get_goal_activity', 'get_run'))),
+        (outcome = 'returned' AND tool IN ('get_goal_activity', 'get_run', 'get_goal_graph'))),
     CHECK ((committed_event_id IS NOT NULL) + (retrieved_event_id IS NOT NULL) <= 1),
     CHECK ((committed_event_id IS NULL AND retrieved_event_id IS NULL) OR
         (tool = 'complete_goal' AND target_goal_id IS NOT NULL)),

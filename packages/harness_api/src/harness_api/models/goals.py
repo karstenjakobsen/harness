@@ -1,13 +1,13 @@
 import json
 import sqlite3
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
 from types import EllipsisType
-from typing import Literal, TypedDict, Unpack, cast, get_args, overload
+from typing import Any, Literal, TypedDict, Unpack, cast, get_args, overload
 
 from ..database import (
     ADMIN_USER_ID,
@@ -29,6 +29,7 @@ from .activity import (
     DefinitionAction,
     DefinitionGrant,
     GoalResultReference,
+    GraphReadReference,
     HarnessTool,
     HistoryReadReference,
     ObservationReadReference,
@@ -966,7 +967,7 @@ class GoalAPI(WorkspaceDatabase):
         outcome: Literal["returned", "denied", "failed"],
         *,
         returned_goals: list[GoalResultReference] | None = None,
-        history_result: GoalActivity | OperatorRun | None = None,
+        history_result: GoalActivity | OperatorRun | Mapping[str, Any] | None = None,
         returned_skills: list[SkillReference] | None = None,
         returned_work_item_id: int | None = None,
         returned_launch: dict | None = None,
@@ -1155,10 +1156,25 @@ class GoalAPI(WorkspaceDatabase):
     def _history_read_reference(
         connection: sqlite3.Connection,
         attempt: sqlite3.Row,
-        history: GoalActivity | OperatorRun,
+        history: GoalActivity | OperatorRun | Mapping[str, Any],
     ) -> HistoryReadReference:
         reference: HistoryReadReference
         calls: Iterable[CallReference]
+        if (
+            "nodes" in history
+            and attempt["tool"] == "get_goal_graph"
+            and attempt["target_goal_id"] == history["goal_id"]
+            and connection.execute(
+                "SELECT 1 FROM goals WHERE id = ? AND owner_user_id = ?",
+                (history["goal_id"], ADMIN_USER_ID),
+            ).fetchone()
+        ):
+            node_ids = [node["id"] for node in history["nodes"]]
+            if f"call:{attempt['run_id']}:{attempt['sequence']}" in node_ids:
+                raise GoalValidationError(
+                    "A history result cannot include its own call."
+                )
+            return GraphReadReference(goal_id=history["goal_id"], node_ids=node_ids)
         if (
             "goal_id" not in history
             and attempt["tool"] == "get_run"
@@ -1203,6 +1219,7 @@ class GoalAPI(WorkspaceDatabase):
             "read_skill",
             "get_goal_activity",
             "get_run",
+            "get_goal_graph",
             "get_goal_work",
             "inspect_attempt_execution",
             "read_work_artifact",
@@ -2232,7 +2249,8 @@ class GoalAPI(WorkspaceDatabase):
                 (goal_id,),
             )
 
-    def _get_goal(self, connection: sqlite3.Connection, goal_id: int) -> Goal:
+    @staticmethod
+    def _get_goal(connection: sqlite3.Connection, goal_id: int) -> Goal:
         _validate_positive_integer(goal_id, "Goal ID")
         row = connection.execute(
             SELECT_GOALS + " AND goal.id = :id",
@@ -2240,11 +2258,12 @@ class GoalAPI(WorkspaceDatabase):
         ).fetchone()
         if row is None:
             raise GoalNotFoundError(goal_id)
-        return self._goal(row)
+        return GoalAPI._goal(row)
 
-    def _goal(self, row: sqlite3.Row) -> Goal:
+    @staticmethod
+    def _goal(row: sqlite3.Row) -> Goal:
         return Goal(
-            **self._summary(row),
+            **GoalAPI._summary(row),
             **_definition(row),
             parent_goal_id=row["parent_goal_id"],
             completion=_completion(row),

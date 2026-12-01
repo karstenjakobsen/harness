@@ -77,7 +77,11 @@ For worker options, preparation and launch, see the
 
 Goals have stable IDs, current status and numbered definition revisions. Use
 `get_goal_tree` for requirements, descendants and decisions, `get_goal_progress`
-for assessments, and `get_goal_activity` and `get_run` to inspect history.
+for assessments, and `get_goal_activity` and `get_run` to inspect history. Use
+`get_goal_graph` when you need everything linked to a goal at once. It returns
+child goals to depth 3, work, attempts, launches, saved execution observations,
+artifacts, evidence, decisions, worker calls, and every call in linked runs. See
+[goal graph](http-api.md#goal-graph).
 
 ```sh
 operator call --operator planner create_goal \

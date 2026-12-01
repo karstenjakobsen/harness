@@ -26,6 +26,7 @@ curl --fail --silent --show-error http://127.0.0.1:8000/goals
 | `GET` | `/goals/{goal_id}/progress` | Assess the optional `revision` with evidence available now |
 | `GET` | `/goals/{goal_id}/history` | Read revision timestamps, submissions and saved completions |
 | `GET` | `/goals/{goal_id}/history?view=activity` | Read the goal timeline and discover related operator runs |
+| `GET` | `/goals/{goal_id}/graph` | Read the goal, descendants to depth 3 and every linked record and run call as nodes and edges |
 | `GET` | `/runs/{run_id}` | Read the run identity, timing, outcome and ordered tool calls |
 | `GET` | `/skills` | List skills and revisions in the workspace owner’s current catalog |
 | `GET` | `/skills/{skill_id}/revisions/{revision}` | Read the exact saved manifest, instructions and source provenance |
@@ -75,3 +76,36 @@ Skill listings record discovery, while exact skill reads link to the saved revis
 and its `/reads` reverse lookup. Work review references retain metadata and read
 status without duplicating artifact text. See the [worker review guide](worker-handoff.md#review-a-saved-delivery-from-its-goal)
 and [launch guide](worker-handoff.md#launch-through-a-recorded-operator-session).
+
+### Goal graph
+
+`GET /goals/{goal_id}/graph` and the MCP tool `get_goal_graph(goal_id)` return the
+same model result: `{goal_id, current_revision, status, depth_limit, nodes, edges}`.
+Each node has `{id, type, label, at, data}`, where `data` is the existing record
+with its field names unchanged. Each edge has `{from, to, type}` and optional
+`data`. Node IDs such as `goal:1`, `revision:1:2`, `attempt:<id>`, `call:<run>:<sequence>`
+and `skill:<id>:<revision>` are stable, so a UI can merge repeated reads. Output
+is ordered by `at` and ID, and contains no layout.
+
+| Node types | Edge types |
+| --- | --- |
+| `goal`, `revision`, `work_item`, `attempt`, `launch`, `execution`, `artifact`, `evidence`, `decision`, `run`, `call`, `operator`, `grant`, `skill`, `worker_call` | `child_of`, `has_revision`, `has_evidence`, `delegated_as`, `attempted_by`, `launched_as`, `observed_as`, `produced`, `reviewed_in`, `cites`, `completes`, `contains`, `next`, `made`, `authorized`, `concerns`, `committed`, `read`, `returned_skill`, `worker_called`, `submitted` |
+
+Descendants come from the same visible subtree as `get_goal_tree`, to depth 3.
+A depth-3 goal with saved children reports `children_truncated: true`. Request it
+as a new root to see more. A run is linked when any of its calls concerns an
+included goal. Every call in that run then appears with `data` equal to the
+`get_run` entry, including `list_skills`, `read_skill`, `list_goals` and
+`get_worker_options`. A `concerns` edge carries the activity `relationship`.
+Calls without one shared the run but targeted no included goal. Call edges
+follow the references in the call's audit. Goal and work reads link to the
+records saved in their results. An artifact read can return metadata even when
+its content is unavailable. The artifact node and read edge identify the
+record, and the call's `work_read.content_status` identifies what was exposed.
+
+`execution` nodes come from saved `inspect_attempt_execution` observations only.
+The graph never contacts Nomad and implies no worker exit when none was saved.
+An observation links to its attempt when the saved read contains no launch.
+Launches appear even when an attempt has no preparation record. A recorded MCP
+read saves `{goal_id, node_ids}` as its history reference and excludes its own
+call. HTTP reads are not audited.

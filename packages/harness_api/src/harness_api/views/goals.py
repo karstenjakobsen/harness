@@ -14,6 +14,7 @@ from ..models.goals import (
     GoalRevision,
     GoalStatus,
 )
+from ..models.graph import GoalGraph
 from . import PositiveInteger
 
 GoalTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -24,6 +25,7 @@ CompletionView = Completion
 GoalProgressView = GoalProgress
 GoalHistoryView = list[GoalRevision]
 GoalActivityView = GoalActivity
+GoalGraphView = GoalGraph
 
 
 class GoalDefinitionFields(BaseModel):
