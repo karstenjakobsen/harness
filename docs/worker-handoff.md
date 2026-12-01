@@ -545,32 +545,11 @@ new execution requires a fresh prepared attempt and current standing registratio
 retry loop or reconciler.
 
 
-Prepared-worker inspection uses `NomadBackend.inspect_worker(selection, runtime)`.
-It shares the existing inspector with generic/bound inspection, verifies full
-expected metadata on every job record it observes and never registers a job.
-Replay does not perform a separate preliminary job read. Unexpected internal
-dispatch errors surface as failures while retaining unknown admission; they are
-not silently classified as a normal uncertain network result. Malformed
-preparation URLs return fixed validation messages without echoing their values.
-
-
-Launch error handling preserves the dispatch admission in every case:
-
-- A definite Nomad rejection returns `launch.outcome="rejected"`.
-- Only the backend's `StartOutcomeUnknown` produces a normal `unknown` submission
-  response. The model does not classify generic language or I/O exceptions as
-  submission uncertainty.
-- A retained job with conflicting metadata raises public `LaunchConflictError`,
-  a subtype of `WorkConflictError`. MCP returns that conflict to the operator and
-  records a failed dispatch call. Pre-admission input/authority conflicts retain
-  their existing denial behavior.
-- Unexpected dispatch errors propagate and MCP records failed calls. Admission
-  and its originating call remain saved; the unfinalized original launch fact
-  stays `unknown`, independently of the error delivered to the caller.
-
-After a conflict or unexpected error, a later authorized invocation still only
-inspects. A conflicting retained job is unavailable to that attempt; collection
-makes it missing. Neither observation clears admission or registers another job.
+`NomadBackend.inspect_worker(selection, runtime)` checks the prepared job without
+registering it. A definite rejection returns `rejected`; `StartOutcomeUnknown`
+returns `unknown`. Conflicting retained metadata raises `LaunchConflictError`;
+unexpected dispatch errors propagate. In each case admission remains saved, and
+later authorized calls inspect rather than dispatch again.
 
 ## Review a saved delivery from its goal
 
@@ -637,21 +616,8 @@ discovery. A returned `read_work_artifact` with `available` establishes which im
 were exposed. Failed/denied calls remain distinct. Standalone servers hide and
 reject these tools without fabricating a run or contacting the scheduler.
 
-Python owner callers can use the same public operations without a call reference.
-Recorded adapters supply `call=...`; the model checks the open owner run, action
-and target and saves its read reference before returning. The changed unversioned
-schema requires a fresh workspace when moving from an older schema snapshot.
+Python owner callers can use these public operations without a call reference.
+Recorded adapters save their read references before returning.
 
-
-Before finalizing a recorded content read, Harness verifies that available UTF-8
-text has the saved artifact's SHA-256 and byte count. An unavailable-content
-result must contain no text or returned bytes. Audit projection removes text
-only from that validated content representation; unexpected payload fields on
-other review results cannot be silently omitted. Rejected finalization preserves
-the existing read reference and call history.
-
-Execution review's `observed_at` dates completion of the scheduler observation,
-including missing/unavailable results. Unrecorded Python owner reviews use a
-read-only database snapshot and do not reserve a writer; recorded reads still
-use a write transaction to save their immutable audit reference. Both make no
-domain writes.
+Recorded content reads validate the saved hash and byte count before omitting text
+from audit history. Execution review timestamps record when observation completed.

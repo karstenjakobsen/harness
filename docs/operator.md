@@ -72,23 +72,8 @@ For manually prepared attempts, use `--launch-config PATH` at startup.
 
 ## Saved goals and evidence
 
-For an approved start, use `get_worker_options` to discover the configured worker,
-models, per-model effort levels and workspace defaults through MCP. Its `status`
-is `available` with an `options` snapshot, or `unavailable` with a setup recovery
-message. A recorded advisory session can read this metadata but cannot prepare
-or launch. Workspace-only standalone stdio retains its three goal reads.
-
-Call `prepare_attempt` with the work item ID and a retry key; omit selection
-fields to use defaults. Supply model and effort together for an explicit override.
-The returned preparation includes the resolved worker/model/effort. Invalid new
-selections reserve nothing. An interrupted retry retains its original selection
-even after workspace preferences change. The catalog establishes image/CLI
-support, not provider account entitlement or successful execution.
-
-The worker-options audit extends the unversioned schema. Start a fresh workspace
-when upgrading from the preceding schema; existing databases are not migrated or
-reset. Current-schema runtime files missing only the options snapshot can be
-refreshed with `operator setup` without resetting their database.
+For worker options, preparation and launch, see the
+[worker workflow](worker-handoff.md#prepare-and-launch-through-a-named-operator).
 
 Goals have stable IDs, current status and numbered definition revisions. Use
 `get_goal_tree` for requirements, descendants and decisions, `get_goal_progress`
@@ -159,17 +144,11 @@ Recorded sessions can use `list_skills()` to discover guidance and
 `read_skill(id, revision)` to retrieve it. The operator chooses which revisions
 to read and which subgoals to propose. An advisory plan stays in the reply.
 
-Discovery reflects the last successful import into this workspace. Removing a
-skill removes it from discovery. The saved revision retains its original files,
-directory path, Git commit SHA and SHA-256 content hash. The hash covers the
-manifest’s UTF-8 byte length as eight big-endian bytes, then the manifest and
-Markdown bytes in order. An unrelated commit or folder move preserves the
-original provenance. Changing either file under an existing ID and revision
-rejects the entire import before the run starts. Bump the manifest revision to
-publish changed content. Historical HTTP reads use SQLite even when the source
-checkout is unavailable. The public skill queries raise `SkillValidationError`
-for a malformed ID or revision (HTTP 422) and `SkillNotFoundError` for a valid
-key absent from the owner’s catalog history (HTTP 404). [Seed catalog](../skills)
+Discovery reflects the last successful import. Removed skills leave discovery,
+but their saved revisions and provenance remain readable. Changing either file
+under an existing ID and revision rejects the import; bump the revision to publish
+changes. Historical reads use SQLite. Invalid keys return HTTP 422 and absent
+saved revisions return 404. [Seed catalog](../skills)
 
 
 ### Connect Kiro over local stdio
